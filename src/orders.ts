@@ -9,6 +9,16 @@ import type { OrderEntry, OrderLog } from './audit.ts';
 import { BrokerError, type Broker, type OpCtx } from './brokers/types.ts';
 import { ORDER_TYPE_INFO, type OrderInput } from './input.ts';
 import { orderSessionNote } from './analyze/session.ts';
+
+/** Trạng thái phiên thật từ sàn (best-effort) — broker không hỗ trợ hoặc lỗi mạng thì rơi về logic theo giờ */
+async function liveSessionOf<C>(port: Broker<C>, ctx: OpCtx<C>): Promise<{ sessionId: string | null; isWorkingDay: boolean | null } | null> {
+  if (!port.ops.liveSession) return null;
+  try {
+    return await port.ops.liveSession(ctx);
+  } catch {
+    return null;
+  }
+}
 import type { BrokerId } from './store.ts';
 
 /** Những gì các tính năng lệnh dùng chung trong một app (createApp tạo, chỉ file này dùng — không đưa cho broker) */
@@ -193,7 +203,7 @@ export async function placeOrder<C>(
     ...(order.currency ? { currency: order.currency } : {}),
   };
   if (!order.confirm) {
-    const sessionNote = orderSessionNote();
+    const sessionNote = orderSessionNote(undefined, (await liveSessionOf(port, ctx)) ?? {});
     // Kiểm tra sớm ở xem trước (nếu broker hỗ trợ): lỗi rõ ràng (sàn/bước giá/biên) là 400 ngay,
     // agent sửa trước khi hỏi user thay vì sau khi user đã duyệt
     const limits = port.ops.validateOrder ? await port.ops.validateOrder(ctx, side, order) : null;
@@ -297,7 +307,7 @@ export interface PreparedOrder<S extends object = object, R extends object = obj
 export async function runPrepared<C>(port: Broker<C>, ctx: OpCtx<C>, p: PreparedOrder, confirm: boolean, tools: OrderTools, unchanged: UnchangedCheck):
   Promise<{ status: 200 | 409 | 422 | 500; body: Record<string, unknown> }> {
   if (confirm !== true) {
-    return { status: 200, body: { preview: true, order: p.summary, ...without(fieldsOf(jsonCopy(await p.preview())), PREVIEW_OWN), sessionNote: orderSessionNote(), ...brokerOf(port) } };
+    return { status: 200, body: { preview: true, order: p.summary, ...without(fieldsOf(jsonCopy(await p.preview())), PREVIEW_OWN), sessionNote: orderSessionNote(undefined, (await liveSessionOf(port, ctx)) ?? {}), ...brokerOf(port) } };
   }
    // Chỉ chuyển các ô nhật ký broker định theo thứ tự này (không ghi đè ô user/broker/kết quả)
   const { side, code, qty, type, price, originalOrderNo } = p.log;

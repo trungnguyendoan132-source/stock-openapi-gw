@@ -75,6 +75,11 @@ export interface Ops<C = unknown> {
    * Lỗi mạng khi tra biên KHÔNG được ném: trả null phần biên, lệnh vẫn xem trước được (confirm sẽ kiểm lại).
    */
   validateOrder?: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null>;
+  /**
+   * Trạng thái phiên THẬT từ sàn (tùy chọn, best-effort): sessionId của bảng lô chẵn + hôm nay có phải ngày giao dịch.
+   * null khi không lấy được — caller rơi về logic phiên theo giờ. Không được ném lỗi mạng.
+   */
+  liveSession?: (ctx: OpCtx<C>) => Promise<{ sessionId: string | null; isWorkingDay: boolean | null } | null>;
   /** body: body request nguyên văn. Đọc rồi chỉ trả mô tả (gửi là runPrepared của src/orders.ts) */
   amendOrder: (ctx: OpCtx<C>, action: AmendAction, body: unknown) => PreparedOrder | Promise<PreparedOrder>;
   /** Trading token còn hạn không */

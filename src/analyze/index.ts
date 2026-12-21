@@ -11,7 +11,7 @@ import { sma, rsi, annualizedVolatility, maxDrawdown, offHigh, roc, type Bar } f
 import { scoreStock, type SignalLabel, type StockSignal } from './signals.ts';
 import { detectPatterns, type CandlePattern } from './patterns.ts';
 import { signalHistory, type SignalHistory } from './backtest.ts';
-import { sessionContext, type SessionContext } from './session.ts';
+import { sessionContext, type LiveSessionInput, type SessionContext } from './session.ts';
 
 export type { SignalLabel, StockSignal };
 export { scoreStock };
@@ -136,6 +136,7 @@ export function analyzeStock(
   info: StockInfoResult | null,
   foreign?: { netQty: number | null } | null,
   now: Date = new Date(),
+  live: LiveSessionInput = {},
 ): StockAnalysis | null {
   const bars = barsOf(chart);
   const reference = info && info.price !== null && info.change !== null ? info.price - info.change : null;
@@ -187,7 +188,7 @@ export function analyzeStock(
     patterns,
     weeklyTrend,
     history,
-    session: sessionContext(now),
+    session: sessionContext(now, live),
     barCount: result.bars.length,
     disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',
   };
@@ -224,7 +225,7 @@ export interface MarketAnalysis {
  * Trạng thái thị trường từ chart ngày của chỉ số + độ rộng (nếu indexInfo có).
  * Regime: uptrend khi giá trên MA20 và MA20 trên MA50; downtrend ngược lại; còn lại sideways.
  */
-export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, now: Date = new Date()): MarketAnalysis {
+export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, now: Date = new Date(), live: LiveSessionInput = {}): MarketAnalysis {
   const bars = barsOf(chart);
   const closes = bars.map((b) => b.close);
   const price = closes.length ? closes[closes.length - 1] : null;
@@ -279,7 +280,7 @@ export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartRe
       roc20: round1(roc(closes, 20)),
     },
     riskFlags: flags,
-    session: sessionContext(now),
+    session: sessionContext(now, live),
     barCount: bars.length,
     disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định',
   };

@@ -489,6 +489,17 @@ export function createApp(deps: Deps) {
   /** stockChart op của feature analyze — dùng trong vòng lặp portfolio */
   const brokerOfOps = (c: { get: (k: 'broker') => unknown }) => opOf(c, 'analyze', 'stockChart');
 
+  /** Trạng thái phiên thật của sàn (best-effort, op tùy chọn không thuộc feature) — null thì analyze rơi về logic theo giờ */
+  const liveSessionOf = async (c: { get: (k: 'broker') => unknown } & Parameters<typeof ctx>[0]): Promise<{ sessionId: string | null; isWorkingDay: boolean | null } | null> => {
+    const broker = c.get('broker') as Broker<any>;
+    if (!broker.ops.liveSession) return null;
+    try {
+      return await broker.ops.liveSession(ctx(c));
+    } catch {
+      return null;
+    }
+  };
+
   /**
    * GET /api/analyze/size?entry=&stop=&risk=&target=&code= — toán quản trị rủi ro thuần túy.
    * Không gọi DNSE: phép tính trên con số user nhập. code tùy chọn để cảnh báo bước giá sàn.
@@ -547,7 +558,7 @@ export function createApp(deps: Deps) {
     } catch (err) {
       if (!(err instanceof BrokerError)) throw err;
     }
-    const analysis = analyzeStock(code, chart, info, foreign);
+    const analysis = analyzeStock(code, chart, info, foreign, undefined, (await liveSessionOf(c)) ?? {});
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });
@@ -562,20 +573,21 @@ export function createApp(deps: Deps) {
     } catch (err) {
       if (!(err instanceof BrokerError)) throw err;
     }
-    return c.json(analyzeMarket(info, chart));
+    return c.json(analyzeMarket(info, chart, undefined, (await liveSessionOf(c)) ?? {}));
   });
 
   api.get('/analyze/portfolio', async (c) => {
     const balanceOp = opOf(c, 'analyze', 'balance');
     requirePermission(c.get('user'), 'balance');
     const balance = stockNames.learnFrom(await balanceOp(ctx(c)));
+    const live = (await liveSessionOf(c)) ?? {};
     // Phân tích từng mã trong danh mục (tối đa 10 — mỗi mã một lần hỏi nến của DNSE)
     const chartOp = brokerOfOps(c);
     const scores = new Map<string, import('./analyze/index.ts').StockAnalysis | null>();
     for (const h of balance.holdings.slice(0, 10)) {
       try {
         const chart = await chartOp(ctx(c), h.code, ANALYSIS_QUERY);
-        scores.set(h.code, analyzeStock(h.code, chart, null));
+        scores.set(h.code, analyzeStock(h.code, chart, null, null, undefined, live));
       } catch {
         scores.set(h.code, null);
       }

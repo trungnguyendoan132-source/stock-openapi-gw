@@ -193,7 +193,7 @@ Ngoài score, analyze còn trả:
 - weeklyTrend: xu hướng khung TUẦN (resample từ nến ngày). Phân kỳ khung (ngày tăng/tuần giảm) có cảnh báo trong dataNotes.
 - history: thống kê quá khứ của trạng thái tương tự trên chính mã này — bao nhiêu lần, win rate và lợi suất trung bình/trung vị/xấu nhất sau 5/10/20 phiên.
   Mẫu nhỏ, không trượt giá/phí — đọc như tham khảo định tính, TUYỆT ĐỐI không trình bày như xác suất tương lai.
-- session: phiên giao dịch lúc phân tích (ATO/liên tục/nghỉ trưa/ATC/đóng cửa) — biết dữ liệu live hay chốt phiên.
+- session: phiên giao dịch lúc phân tích (ATO/liên tục/nghỉ trưa/ATC/đóng cửa/nghỉ lễ/tạm ngưng) — biết dữ liệu live hay chốt phiên. Trạng thái lấy THẬT từ sàn qua DNSE (gồm cả lịch nghỉ lễ và halt), chỉ khi mất kết nối mới rơi về ước lượng theo giờ.
 - Khối ngoại phiên hiện tại được cộng vào điểm (component "foreign") khi có dữ liệu.
 
 size là TOÁN quản trị rủi ro thuần túy trên con số user nhập: không phải khuyến nghị, chưa gồm phí/thuế/trượt giá.

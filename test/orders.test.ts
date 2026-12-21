@@ -219,7 +219,7 @@ test('mua quá qmaxBuy của ppse bị 400 ngay xem trước kèm sức mua', as
 
 test('ppse lỗi mạng thì xem trước vẫn qua (best-effort, DNSE kiểm cuối)', async () => {
   const { post, fake } = setup();
-  fake.reply('**/ppse**', { status: 500, body: {} });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { status: 500, body: {} });
   const r = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 25500 });
   assert.equal(r.status, 200, 'lỗi ppse không chặn xem trước: ' + JSON.stringify(await r.json()));
 });

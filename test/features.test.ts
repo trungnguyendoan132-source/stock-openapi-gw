@@ -70,6 +70,6 @@ test('kiểm tra hợp đồng bắt được tính năng bật thiếu hàm, v�
   const b = registered().find((x) => x.id === 'dnse')!;
   // stockChart thuộc cả chart lẫn analyze: chỉ vi phạm khi cả hai cùng tắt; tắt một mình chart thì hợp lệ (analyze vẫn dùng)
   assert.deepEqual(contractViolations({ ...b, features: { ...b.features, chart: false } }), []);
-  assert.deepEqual(contractViolations({ ...b, features: { ...b.features, chart: false, analyze: false } }), ['stockChart is present but chart, analyze is off']);
+  assert.deepEqual(contractViolations({ ...b, features: { ...b.features, chart: false, analyze: false } }), ['stockChart is present but chart, analyze is off', 'liveSession is present but analyze is off']);
   assert.deepEqual(contractViolations({ ...b, ops: { ...b.ops, nothing: () => null } as any }), ['nothing belongs to no feature']);
 });

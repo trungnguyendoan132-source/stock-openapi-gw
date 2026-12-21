@@ -480,3 +480,84 @@ export async function stockInvestors(ctx: MarketCtx, code: string, _q: Query, _t
     note: 'Khối ngoại (NĐT nước ngoài), tích lũy trong ngày. TTCK Việt Nam không công bố tự doanh/tổ chức trong nước theo phiên như Hàn Quốc.',
   };
 }
+
+// ── Trạng thái phiên thật từ sàn ─────────────────────
+
+/**
+ * Trạng thái phiên live theo /market/trading-session + /market/working-dates.
+ * Cache ngắn trong tiến trình: phiên đổi theo sự kiện (30s đủ mịn), lịch làm việc đổi theo ngày.
+ * Cả hai đều best-effort — lỗi mạng trả null để caller rơi về logic theo giờ.
+ */
+export interface LiveSessionData {
+  sessionId: string | null;
+  isWorkingDay: boolean | null;
+}
+
+interface SessionCache {
+  at: number;
+  sessionId: string | null;
+}
+interface DatesCache {
+  vnDate: string;
+  dates: Set<string> | null;
+}
+let sessionCache: SessionCache | null = null;
+let datesCache: DatesCache | null = null;
+const SESSION_TTL_MS = 30_000;
+
+function asRows(raw: unknown): Record<string, unknown>[] {
+  const r = raw as Record<string, unknown> | null;
+  const list = r && Array.isArray(r.tradingSessions) ? (r.tradingSessions as unknown[]) : Array.isArray(raw) ? (raw as unknown[]) : [];
+  return list.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null);
+}
+
+/** Ngày hôm nay theo giờ VN dạng YYYY-MM-DD */
+export function vnToday(now: Date = new Date()): string {
+  const vn = new Date(now.getTime() + 7 * 3600_000);
+  return `${vn.getUTCFullYear()}-${String(vn.getUTCMonth() + 1).padStart(2, '0')}-${String(vn.getUTCDate()).padStart(2, '0')}`;
+}
+
+async function tradingSessionId(ctx: MarketCtx): Promise<string | null> {
+  if (sessionCache && Date.now() - sessionCache.at < SESSION_TTL_MS) return sessionCache.sessionId;
+  let id: string | null = null;
+  try {
+    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: '/market/trading-session' });
+    // Bảng G1 (lô chẵn) của cổ phiếu — STO/STX/UPX đồng giờ, lấy dòng đầu khớp
+    const row = asRows(r).find((x) => str(x.boardId) === 'G1' && ['STO', 'STX', 'UPX'].includes(str(x.marketId) ?? ''));
+    id = row ? str(row.tradingSessionId) : null;
+  } catch {
+    id = null;
+  }
+  sessionCache = { at: Date.now(), sessionId: id };
+  return id;
+}
+
+async function workingToday(ctx: MarketCtx): Promise<boolean | null> {
+  const today = vnToday();
+  if (!datesCache || datesCache.vnDate !== today) {
+    try {
+      const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: '/market/working-dates' });
+      const obj = r as Record<string, unknown> | null;
+      const list = obj && Array.isArray(obj.workingDates) ? (obj.workingDates as unknown[]) : [];
+      // Chỉ cache khi lấy được: lỗi mạng thoáng qua không được khóa cả ngày — lần sau gọi lại
+      datesCache = { vnDate: today, dates: new Set(list.map((d) => str(d)).filter((d): d is string => typeof d === 'string')) };
+    } catch {
+      return null;
+    }
+  }
+  if (!datesCache.dates) return null;
+  return datesCache.dates.has(today);
+}
+
+/** Trạng thái phiên thật của sàn — null khi cả hai nguồn đều không lấy được */
+export async function liveSession(ctx: MarketCtx): Promise<LiveSessionData | null> {
+  const [sessionId, isWorkingDay] = await Promise.all([tradingSessionId(ctx), workingToday(ctx)]);
+  if (sessionId === null && isWorkingDay === null) return null;
+  return { sessionId, isWorkingDay };
+}
+
+/** Test-only: xóa cache phiên giữa các test */
+export function resetLiveSessionCache(): void {
+  sessionCache = null;
+  datesCache = null;
+}
