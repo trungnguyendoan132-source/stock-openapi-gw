@@ -511,3 +511,29 @@ test('chuỗi ngắn dưới 45 nến: không đo phân kỳ — không crash', 
   assert.ok(a, 'vẫn phân tích được');
   assert.equal(a!.riskFlags.filter((f) => f.includes('phân kỳ RSI')).length, 0);
 });
+
+// ── levels: hỗ trợ/kháng cự/ATR cho sizing ───────────
+
+test('levels: support/resistance/atr14 hiện diện trong phân tích — sizing có mốc tham chiếu', () => {
+  // chuỗi dao động 90-110 đều đặn: hỗ trợ quanh đáy, kháng cự quanh đỉnh
+  const closes = Array.from({ length: 120 }, (_, i) => 100 + Math.sin(i / 5) * 8);
+  const bars = closes.map((close) => ({ open: close, high: close + 3, low: close - 3, close, volume: 1000 }));
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  assert.ok(a.levels, 'có levels');
+  assert.ok(a.levels.support !== null && a.levels.support > 0, 'support có giá trị');
+  assert.ok(a.levels.resistance !== null && a.levels.resistance > 0, 'resistance có giá trị');
+  assert.ok(a.levels.support! < a.levels.resistance!, 'support phải dưới resistance');
+  assert.ok(a.levels.atr14 !== null && a.levels.atr14! > 0, 'ATR14 theo đồng');
+  assert.ok(a.levels.atr14Pct !== null && a.levels.atr14Pct! > 0, 'ATR14 theo %');
+  // ATR với biên high-low 6đ quanh close thì phải cỡ vài đồng
+  assert.ok(a.levels.atr14! >= 3 && a.levels.atr14! <= 12, `ATR hợp lý cho biên lắc này: ${a.levels.atr14}`);
+});
+
+test('levels: ATR cao hơn khi mã lắc mạnh — so được biến động giữa các mã', () => {
+  const calm = Array.from({ length: 120 }, (_, i) => 100 + Math.sin(i / 5) * 2);
+  const wild = Array.from({ length: 120 }, (_, i) => 100 + Math.sin(i / 5) * 15);
+  const mk = (cs: number[]) => cs.map((close) => ({ open: close, high: close + 1, low: close - 1, close, volume: 1000 }));
+  const aCalm = analyzeStock('CALM', chartOf(mk(calm)), null)!;
+  const aWild = analyzeStock('WILD', chartOf(mk(wild)), null)!;
+  assert.ok(aWild.levels.atr14Pct! > aCalm.levels.atr14Pct!, `mã lắc mạnh ATR% phải cao hơn: ${aWild.levels.atr14Pct} vs ${aCalm.levels.atr14Pct}`);
+});

@@ -189,6 +189,7 @@ Trước khi đề xuất giao dịch một mã, nên đọc analyze của mã �
 (sát trần/sàn, RSI quá nóng/quá bán, phân kỳ độ rộng…) — cờ rủi ro quan trọng hơn score tổng.
 
 Ngoài score, analyze còn trả:
+- levels: mốc giá tham chiếu cho stop/target — support/resistance 60 phiên + atr14 (đồng) + atr14Pct (% giá). Đây là con số user cần khi hỏi "stop ở đâu": stop cách entry 1.5–2×ATR hoặc dưới hỗ trợ là tham chiếu phổ biến, nhưng quyết định là của user.
 - patterns: mô hình nến Nhật trên các nến cuối (doji, hammer, nhấn chìm, sao mai/sao hôm…) — xác nhận ngắn hạn, cần phiên sau xác nhận.
 - weeklyTrend: xu hướng khung TUẦN (resample từ nến ngày). Phân kỳ khung (ngày tăng/tuần giảm) có cảnh báo trong dataNotes.
 - history: thống kê quá khứ của trạng thái tương tự trên chính mã này — bao nhiêu lần, win rate và lợi suất trung bình/trung vị/xấu nhất sau 5/10/20 phiên.
@@ -343,7 +344,7 @@ GET  /api/stocks/{mã}/chart?period=day|week|minute&unit=5&count=60&date=YYYYMMD
 GET  /api/stocks/{mã}/orderbook   → {"asks": [{"price","qty"}...], "bids": [...]}
 GET  /api/stocks/{mã}/profile     → thông tin niêm yết
 GET  /api/stocks/{mã}/investors   → giao dịch khối ngoại
-GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"score", "label", "components", "riskFlags", "indicators", "limits", "patterns", "weeklyTrend", "history", "session"} — 422 khi thiếu nến
+GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"score", "label", "components", "riskFlags", "indicators", "limits", "levels", "patterns", "weeklyTrend", "history", "session", "intraday", "relativeToIndex", "liquidity"} — 422 khi thiếu nến
 GET  /api/analyze/market           → trạng thái VNINDEX: {"regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session", "intraday"} — intraday là gap/pace khối lượng TOÀN THỊ TRƯỜNG phiên hiện tại
 GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "cashWeightPct"}
 GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"shares", "rawShares", "capital", "actualRisk", "rewardRiskRatio", "notes"} — thuần toán, không gọi DNSE

@@ -7,7 +7,7 @@
  */
 
 import type { BalanceResult, DailyChartRow, IndexChartResult, IndexInfoResult, StockChartResult, StockInfoResult } from '../brokers/results.ts';
-import { sma, rsi, annualizedVolatility, maxDrawdown, offHigh, roc, type Bar } from './indicators.ts';
+import { sma, rsi, annualizedVolatility, atr, maxDrawdown, offHigh, roc, supportResistance, type Bar } from './indicators.ts';
 import { scoreStock, type SignalLabel, type StockSignal } from './signals.ts';
 import { detectPatterns, type CandlePattern } from './patterns.ts';
 import { signalHistory, type SignalHistory } from './backtest.ts';
@@ -115,6 +115,18 @@ export interface StockAnalysis {
   };
   /** Vị trí trong biên trần/sàn hôm nay — chuyên biệt TTCK Việt Nam */
   limits: { ceiling: number | null; floor: number | null; reference: number | null; roomToCeilingPct: number | null; roomToFloorPct: number | null };
+  /** Mốc giá tham chiếu cho đặt stop/target: hỗ trợ/kháng cự 60 phiên + ATR14.
+   * Đây là con số sizing endpoint cần (stop tham chiếu) — trước đây tính nội bộ nhưng không trả ra. */
+  levels: {
+    /** Hỗ trợ gần nhất 60 phiên (đồng) — vùng giá hay bật lên */
+    support: number | null;
+    /** Kháng cự gần nhất 60 phiên (đồng) — vùng giá hay quay đầu */
+    resistance: number | null;
+    /** ATR14 theo đồng — biên lắc trung bình một phiên; stop cách entry 1.5–2×ATR là tham chiếu phổ biến */
+    atr14: number | null;
+    /** ATR14 theo % giá — so sánh biến động giữa các mã */
+    atr14Pct: number | null;
+  };
   /** Mô hình nến Nhật trên các nến cuối — xác nhận ngắn hạn, cần phiên sau xác nhận */
   patterns: CandlePattern[];
   /** Xu hướng khung tuần (resample từ nến ngày) — đa khung thời gian */
@@ -214,6 +226,16 @@ export function analyzeStock(
       roomToCeilingPct: ceiling !== null && reference !== null && reference > 0 ? round1(((ceiling - price) / reference) * 100) : null,
       roomToFloorPct: floor !== null && reference !== null && reference > 0 ? round1(((price - floor) / reference) * 100) : null,
     },
+    levels: (() => {
+      const sr = supportResistance(result.bars, 60);
+      const a = atr(result.bars, 14);
+      return {
+        support: sr?.support ?? null,
+        resistance: sr?.resistance ?? null,
+        atr14: a !== null ? round1(a) : null,
+        atr14Pct: a !== null && price > 0 ? round2((a / price) * 100) : null,
+      };
+    })(),
     patterns,
     weeklyTrend,
     history,
