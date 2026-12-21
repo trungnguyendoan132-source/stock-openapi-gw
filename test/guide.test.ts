@@ -4,6 +4,7 @@
  * Test nội dung README/docs vận hành nằm ở docs.test.ts (viết cùng bộ tài liệu).
  */
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { FEATURE_COMMANDS, guideText } from '../src/guide.ts';
 import { FEATURES, type Feature } from '../src/brokers/features.ts';
@@ -133,4 +134,89 @@ test('schema analyze/market trong guide khớp key thật của analyzeMarket', 
   }
   const undocumented = [...actual].filter((k) => !documented.has(k));
   assert.deepEqual(undocumented, [], `analyzeMarket trả ${undocumented.join(', ')} nhưng guide không nhắc`);
+});
+
+// ── Drift tests tổng quát cho mọi endpoint có schema trong guide ────
+
+/** Bóc top-level keys của schema {"a", "b", "c": {...}} trong một dòng guide — đếm ngoặc để bỏ qua nội dung lồng */
+function topLevelKeysOf(schemaLine: string): string[] | null {
+  const start = schemaLine.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let end = -1;
+  for (let i = start; i < schemaLine.length; i++) {
+    if (schemaLine[i] === '{') depth++;
+    if (schemaLine[i] === '}') {
+      depth--;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end < 0) return null;
+  const inner = schemaLine.slice(start + 1, end);
+  // tách top-level theo dấu phẩy ở depth 0
+  const parts: string[] = [];
+  let cur = '';
+  let d = 0;
+  for (const ch of inner) {
+    if (ch === '{' || ch === '[') d++;
+    if (ch === '}' || ch === ']') d--;
+    if (ch === ',' && d === 0) { parts.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur.trim()) parts.push(cur);
+  return parts
+    .map((part) => (part.match(/"([a-zA-Z]+)"/) ?? [])[1] ?? null)
+    .filter((k): k is string => k !== null);
+}
+
+/** So top-level keys guide hứa với keys thật của object — cả hai chiều đều phải khớp */
+function assertSchemaMatches(routeFragment: string, actualKeys: string[], label: string) {
+  const line = text.split(String.fromCharCode(10)).find((l) => l.includes(routeFragment));
+  assert.ok(line, `guide có dòng ${routeFragment}`);
+  const documented = new Set(topLevelKeysOf(line!) ?? []);
+  assert.ok(documented.size > 0, `dòng ${routeFragment} có schema {…} bóc được`);
+  const actual = new Set(actualKeys);
+  for (const k of documented) {
+    assert.ok(actual.has(k), `guide hứa "${k}" nhưng ${label} không trả — trôi tài liệu`);
+  }
+  const undocumented = [...actual].filter((k) => !documented.has(k));
+  assert.deepEqual(undocumented, [], `${label} trả ${undocumented.join(', ')} nhưng guide không nhắc — cập nhật guide`);
+}
+
+test('schema /api/loans trong guide khớp LoansResult thật', async () => {
+  // keys từ interface LoansResult (results.ts) — đọc trực tiếp nguồn để không phụ thuộc runtime broker
+  const src = readFileSync(new URL('../src/brokers/results.ts', import.meta.url), 'utf8');
+  const seg = src.split('export interface LoansResult {')[1].split('}')[0];
+  const keys = [...seg.matchAll(/^\s{2}([a-zA-Z]+)[?:]/gm)].map((m) => m[1]);
+  assert.ok(keys.length >= 4, `bóc được keys: ${keys}`);
+  assertSchemaMatches('/api/loans', keys, 'LoansResult');
+});
+
+test('schema /api/rights trong guide khớp CorporateActionsResult thật', async () => {
+  const src = readFileSync(new URL('../src/brokers/results.ts', import.meta.url), 'utf8');
+  const seg = src.split('export interface CorporateActionsResult {')[1].split('}')[0];
+  const keys = [...seg.matchAll(/^\s{2}([a-zA-Z]+)[?:]/gm)].map((m) => m[1]);
+  assert.ok(keys.length >= 3, `bóc được keys: ${keys}`);
+  assertSchemaMatches('/api/rights', keys, 'CorporateActionsResult');
+});
+
+/** keys top-level của một interface flat trong nguồn TS — cắt tới ngoặc đóng đầu tiên ở cột 0 */
+function interfaceKeys(src: string, name: string): string[] {
+  const body = src.split(`export interface ${name} {`)[1];
+  assert.ok(body, `có interface ${name}`);
+  const seg = body.split('\n}')[0];
+  return [...seg.matchAll(/^\s{2}([a-zA-Z]+)[?:]/gm)].map((m) => m[1]);
+}
+
+test('schema /api/analyze/portfolio trong guide khớp PortfolioScan thật', async () => {
+  const src = readFileSync(new URL('../src/analyze/index.ts', import.meta.url), 'utf8');
+  const keys = interfaceKeys(src, 'PortfolioScan');
+  assert.ok(keys.length >= 5, `bóc được keys: ${keys}`);
+  assertSchemaMatches('/api/analyze/portfolio', keys, 'PortfolioScan');
+});
+
+test('schema /api/analyze/size trong guide khớp PositionSize thật', async () => {
+  const src = readFileSync(new URL('../src/analyze/sizing.ts', import.meta.url), 'utf8');
+  const keys = interfaceKeys(src, 'PositionSize');
+  assert.ok(keys.length >= 8, `bóc được keys: ${keys}`);
+  assertSchemaMatches('/api/analyze/size', keys, 'PositionSize');
 });

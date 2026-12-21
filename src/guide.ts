@@ -348,10 +348,12 @@ GET  /api/stocks/{mã}/profile     → thông tin niêm yết
 GET  /api/stocks/{mã}/investors   → giao dịch khối ngoại phiên hiện tại; thêm ?days=2..10 cho chuỗi nhiều phiên + trend (streak bán/mua ròng liên tiếp — tín hiệu nền, một phiên lẻ thường là nhiễu)
 GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"code", "name", "price", "changeRate", "score", "label", "components", "riskFlags", "dataNotes", "indicators", "limits", "levels", "patterns", "weeklyTrend", "history", "session", "intraday", "depth", "relativeToIndex", "liquidity", "barCount", "disclaimer"} — 422 khi thiếu nến
 GET  /api/analyze/market           → trạng thái VNINDEX: {"index", "name", "value", "changeRate", "regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session", "intraday", "bluechip", "barCount", "disclaimer"} — intraday là gap/pace khối lượng TOÀN THỊ TRƯỜNG phiên hiện tại; bluechip là cấu trúc dòng tiền theo vốn hóa: diff20 = biên độ VN30 trừ VNINDEX 20 phiên, dương ≥1.5 là blue-chip dẫn dắt (sóng lành mạnh), âm ≤-1.5 là tiền lan small/midcap (pha đầu cơ, dễ đảo chiều)
-GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "cashWeightPct", "weightedScore", "marketComparison"} — weightedScore là điểm danh mục theo tỷ trọng (tiền nằm ở mã tốt hay xấu), marketComparison đếm vị thế mạnh/yếu hơn VNINDEX
-GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"shares", "rawShares", "capital", "actualRisk", "rewardRiskRatio", "notes"} — thuần toán, không gọi DNSE
+GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "totals", "cashWeightPct", "weightedScore", "marketComparison", "positionsWithoutData", "disclaimer"} — weightedScore là điểm danh mục theo tỷ trọng (tiền nằm ở mã tốt hay xấu), marketComparison đếm vị thế mạnh/yếu hơn VNINDEX
+GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"entry", "stop", "riskBudget", "riskPerShare", "riskPctOfEntry", "rawShares", "shares", "capital", "actualRisk", "target", "rewardRiskRatio", "notes", "disclaimer"} — thuần toán, không gọi DNSE
 GET  /api/index/{VNINDEX|VN30|HNXINDEX|HNX30|UPCOM}[/chart?...]
 GET  /api/balance                 → {"holdings": [...], "totals": {...}}
+GET  /api/loans                   → {"loans": [...], "totalRemainPrincipal", "totalRemainInterest", "warnings", "note"} — dư nợ margin + cảnh báo đáo hạn
+GET  /api/rights                  → {"events": [...], "pendingCount", "warnings", "note"} — sự kiện quyền: quyền mua chưa đăng ký là rủi ro mất tiền
 GET  /api/cash                    → số dư tiền, sức mua
 GET  /api/history?from=&to=       → lịch sử lệnh
 GET  /api/orders/open             → {"orders": [...]}
