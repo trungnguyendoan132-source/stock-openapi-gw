@@ -381,7 +381,7 @@ test('guide liệt kê lệnh mới, giải thích kiểm khớp, tài liệu en
     assert.ok(text.includes(cmd), `usage liệt kê ${cmd}`);
   }
   for (const s of ['filled', 'partial', 'open', 'unknown', 'notFound']) assert.ok(text.includes(`"${s}"`), `giải thích fill.status ${s}`);
-  assert.match(text, /10 giây|10초|duplicate/, 'nhắc chống trùng lệnh');
+  assert.match(text, /10 giây|duplicate/, 'nhắc chống trùng lệnh');
 
   for (const p of ['/api/stocks/search', '/api/stocks/', '/api/index/', '/api/cash', '/api/orders/open', '/api/orders/filled', '/api/orders/available',
     '/api/orders/cancel', '/api/orders/modify', '"fill"']) {

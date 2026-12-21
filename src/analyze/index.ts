@@ -9,6 +9,9 @@
 import type { BalanceResult, DailyChartRow, IndexChartResult, IndexInfoResult, StockChartResult, StockInfoResult } from '../brokers/results.ts';
 import { sma, rsi, annualizedVolatility, maxDrawdown, offHigh, roc, type Bar } from './indicators.ts';
 import { scoreStock, type SignalLabel, type StockSignal } from './signals.ts';
+import { detectPatterns, type CandlePattern } from './patterns.ts';
+import { signalHistory, type SignalHistory } from './backtest.ts';
+import { sessionContext, type SessionContext } from './session.ts';
 
 export type { SignalLabel, StockSignal };
 export { scoreStock };
@@ -23,6 +26,62 @@ function barsOf(chart: StockChartResult | IndexChartResult): Bar[] {
     out.push({ open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume ?? 0 });
   }
   return out;
+}
+
+/** Nến ngày kèm ngày (YYYYMMDD) — cần cho resample tuần theo lịch */
+function datedBarsOf(chart: StockChartResult | IndexChartResult): Array<{ date: string; bar: Bar }> {
+  const out: Array<{ date: string; bar: Bar }> = [];
+  for (const row of [...chart.rows].reverse()) {
+    const r = row as DailyChartRow;
+    if (r.open === null || r.high === null || r.low === null || r.close === null || !r.date) continue;
+    out.push({ date: r.date, bar: { open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume ?? 0 } });
+  }
+  return out;
+}
+
+/**
+ * Gom nến ngày thành nến tuần theo lịch (tuần bắt đầu thứ hai — chuẩn ISO và cũng là mở cửa TTCK VN).
+ * Tuần cuối có thể chưa trọn (đang chạy) — vẫn giữ vì nó là trạng thái hiện tại.
+ */
+export function resampleWeekly(dated: Array<{ date: string; bar: Bar }>): Bar[] {
+  const weeks = new Map<string, Bar>();
+  const order: string[] = [];
+  for (const { date, bar } of dated) {
+    const y = Number(date.slice(0, 4));
+    const m = Number(date.slice(4, 6)) - 1;
+    const d = Number(date.slice(6, 8));
+    const day = new Date(Date.UTC(y, m, d));
+    // Lùi về thứ hai của tuần
+    const dow = (day.getUTCDay() + 6) % 7;
+    const monday = new Date(day.getTime() - dow * 86400_000);
+    const key = monday.toISOString().slice(0, 10);
+    const cur = weeks.get(key);
+    if (!cur) {
+      weeks.set(key, { ...bar });
+      order.push(key);
+    } else {
+      cur.high = Math.max(cur.high, bar.high);
+      cur.low = Math.min(cur.low, bar.low);
+      cur.close = bar.close;
+      cur.volume += bar.volume;
+    }
+  }
+  return order.map((k) => weeks.get(k)!);
+}
+
+/** Xu hướng tuần rút gọn: MA10w so MA20w + giá so MA10w — đa khung thời gian cho agent */
+function weeklyTrendOf(dated: Array<{ date: string; bar: Bar }>): { state: 'tăng' | 'giảm' | 'chuyển pha' | 'không rõ'; detail: string } {
+  const weekly = resampleWeekly(dated);
+  if (weekly.length < 20) return { state: 'không rõ', detail: `chỉ ${weekly.length} tuần dữ liệu — chưa đủ MA20 tuần` };
+  const closes = weekly.map((b) => b.close);
+  const s10 = sma(closes, 10);
+  const s20 = sma(closes, 20);
+  const price = closes[closes.length - 1];
+  if (s10 === null || s20 === null) return { state: 'không rõ', detail: 'thiếu dữ liệu MA tuần' };
+  const above = price > s10 ? 'giá trên MA10 tuần' : 'giá dưới MA10 tuần';
+  if (s10 > s20) return { state: 'tăng', detail: `MA10 tuần trên MA20 tuần, ${above} — xu hướng tuần tăng` };
+  if (s10 < s20) return { state: 'giảm', detail: `MA10 tuần dưới MA20 tuần, ${above} — xu hướng tuần giảm` };
+  return { state: 'chuyển pha', detail: `MA10/MA20 tuần ngang nhau, ${above}` };
 }
 
 const round1 = (n: number | null) => (n === null ? null : Math.round(n * 10) / 10);
@@ -54,6 +113,14 @@ export interface StockAnalysis {
   };
   /** Vị trí trong biên trần/sàn hôm nay — chuyên biệt TTCK Việt Nam */
   limits: { ceiling: number | null; floor: number | null; reference: number | null; roomToCeilingPct: number | null; roomToFloorPct: number | null };
+  /** Mô hình nến Nhật trên các nến cuối — xác nhận ngắn hạn, cần phiên sau xác nhận */
+  patterns: CandlePattern[];
+  /** Xu hướng khung tuần (resample từ nến ngày) — đa khung thời gian */
+  weeklyTrend: { state: 'tăng' | 'giảm' | 'chuyển pha' | 'không rõ'; detail: string };
+  /** Thống kê quá khứ của trạng thái tín hiệu tương tự trên chính mã này — null khi chuỗi quá ngắn */
+  history: SignalHistory | null;
+  /** Ngữ cảnh phiên giao dịch lúc phân tích — agent biết dữ liệu live hay chốt */
+  session: SessionContext;
   /** Số nến đã dùng — agent biết độ tin cậy của phân tích */
   barCount: number;
   disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định';
@@ -63,15 +130,34 @@ export interface StockAnalysis {
  * Tổng hợp phân tích một mã từ chart ngày (đủ dài) + giá hiện tại (trần/sàn/tham chiếu).
  * Trả null nếu chuỗi nến quá ngắn (<20) — agent phải nói với user là không đủ dữ liệu.
  */
-export function analyzeStock(code: string, chart: StockChartResult, info: StockInfoResult | null): StockAnalysis | null {
+export function analyzeStock(
+  code: string,
+  chart: StockChartResult,
+  info: StockInfoResult | null,
+  foreign?: { netQty: number | null } | null,
+  now: Date = new Date(),
+): StockAnalysis | null {
   const bars = barsOf(chart);
   const reference = info && info.price !== null && info.change !== null ? info.price - info.change : null;
-  const result = scoreStock({ bars, ceiling: info?.upperLimit ?? null, floor: info?.lowerLimit ?? null, reference });
+  const result = scoreStock({
+    bars,
+    ceiling: info?.upperLimit ?? null,
+    floor: info?.lowerLimit ?? null,
+    reference,
+    foreignNet: foreign?.netQty ?? null,
+  });
   if (!result) return null;
   const closes = result.bars.map((b) => b.close);
   const price = closes[closes.length - 1];
   const ceiling = info?.upperLimit ?? null;
   const floor = info?.lowerLimit ?? null;
+  const patterns = detectPatterns(result.bars);
+  const weeklyTrend = weeklyTrendOf(datedBarsOf(chart));
+  const history = signalHistory(result.bars, result.signal.score, result.signal.label);
+  // Phân kỳ đa khung: ngày nói một đằng tuần nói một nẻo — agent phải biết
+  const extraNotes: string[] = [];
+  if (weeklyTrend.state === 'giảm' && result.signal.score >= 15) extraNotes.push('PHÂN KỲ KHUNG: tín hiệu ngày tích cực nhưng xu hướng tuần vẫn giảm — nhịp hồi trong downtrend, không phải đảo chiều');
+  if (weeklyTrend.state === 'tăng' && result.signal.score <= -15) extraNotes.push('PHÂN KỲ KHUNG: tín hiệu ngày tiêu cực nhưng xu hướng tuần vẫn tăng — có thể là nhịp chỉnh trong uptrend');
   return {
     code,
     name: info?.name ?? null,
@@ -81,7 +167,7 @@ export function analyzeStock(code: string, chart: StockChartResult, info: StockI
     label: result.signal.label,
     components: result.signal.components,
     riskFlags: result.signal.riskFlags,
-    dataNotes: result.signal.dataNotes,
+    dataNotes: [...result.signal.dataNotes, ...extraNotes],
     indicators: {
       sma20: round1(sma(closes, 20)),
       sma50: round1(sma(closes, 50)),
@@ -98,6 +184,10 @@ export function analyzeStock(code: string, chart: StockChartResult, info: StockI
       roomToCeilingPct: ceiling !== null && reference !== null && reference > 0 ? round1(((ceiling - price) / reference) * 100) : null,
       roomToFloorPct: floor !== null && reference !== null && reference > 0 ? round1(((price - floor) / reference) * 100) : null,
     },
+    patterns,
+    weeklyTrend,
+    history,
+    session: sessionContext(now),
     barCount: result.bars.length,
     disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',
   };
@@ -125,6 +215,7 @@ export interface MarketAnalysis {
     roc20: number | null;
   };
   riskFlags: string[];
+  session: SessionContext;
   barCount: number;
   disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định';
 }
@@ -133,7 +224,7 @@ export interface MarketAnalysis {
  * Trạng thái thị trường từ chart ngày của chỉ số + độ rộng (nếu indexInfo có).
  * Regime: uptrend khi giá trên MA20 và MA20 trên MA50; downtrend ngược lại; còn lại sideways.
  */
-export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult): MarketAnalysis {
+export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, now: Date = new Date()): MarketAnalysis {
   const bars = barsOf(chart);
   const closes = bars.map((b) => b.close);
   const price = closes.length ? closes[closes.length - 1] : null;
@@ -188,6 +279,7 @@ export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartRe
       roc20: round1(roc(closes, 20)),
     },
     riskFlags: flags,
+    session: sessionContext(now),
     barCount: bars.length,
     disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định',
   };
@@ -238,6 +330,7 @@ export function scanPortfolio(balance: BalanceResult, scores: ReadonlyMap<string
     else if (weight !== null && weight > 25) posFlags.push(`tỉ trọng ${weight.toFixed(0)}% danh mục — khá tập trung`);
     if (h.profitRate !== null && h.profitRate < -20) posFlags.push(`đang lỗ ${h.profitRate.toFixed(1)}% — vị thế lỗ sâu, cần quyết định cắt hay giữ có lý do`);
     if (h.qty !== null && h.sellableQty !== null && h.sellableQty < h.qty) posFlags.push(`${h.qty - h.sellableQty}cp chưa về (T+2) — chưa bán được ngay`);
+    if (h.qty !== null && h.qty % 100 !== 0) posFlags.push(`${h.qty % 100}cp lô lẻ trong vị thế — lô lẻ chỉ khớp phiên liên tục, thanh khoản yếu và thường khớp giá xấu hơn lô chẵn`);
     positions.push({
       code: h.code,
       name: h.name,

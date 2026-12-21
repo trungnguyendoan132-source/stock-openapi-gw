@@ -6,7 +6,7 @@
   "description": "Relay server chuyên biệt TTCK Việt Nam: AI agent (Muse, Grok Bot…) xem giá, phân tích, đặt lệnh chứng khoán qua tài khoản DNSE của user (tự host, mono-broker)",
   "license": "MIT",
   "engines": {
-    "node": ">=18.18"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

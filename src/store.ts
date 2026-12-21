@@ -132,7 +132,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** 읽어 온 JSON 을 현재 모양으로 맞춘다. 고친 게 있으면 changed */
+/** Chỉnh JSON đọc được về hình dạng hiện tại. Có sửa gì thì changed */
 function migrate(parsed: Record<string, unknown>): { data: Data; changed: boolean } {
   let changed = false;
 

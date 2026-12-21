@@ -14,7 +14,7 @@ export const FEATURE_COMMANDS: Record<Feature, readonly string[]> = {
   search: ['search'], stock: ['stock'], chart: ['chart'], orderbook: ['orderbook'], profile: ['profile'],
   index: ['index VNINDEX'], 'index-chart': ['index VNINDEX day'],
   investors: ['investors'],
-  analyze: ['analyze', 'market-scan', 'portfolio-scan'],
+  analyze: ['analyze', 'market-scan', 'portfolio-scan', 'size'],
   balance: ['balance'], cash: ['cash'], history: ['history'],
   orders: ['orders', 'fills', 'order-status'], available: ['available'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
   otp: ['otp-status', 'otp-email', 'otp-verify', 'otp-smart'],
@@ -180,14 +180,28 @@ python3 stock_openapi_gw.py investors HPG [--count 20]  giao dịch khối ngo�
 python3 stock_openapi_gw.py analyze HPG                   phân tích một mã: score -100..+100, label, thành phần điểm, cờ rủi ro
 python3 stock_openapi_gw.py market-scan                   trạng thái thị trường: regime VNINDEX (uptrend/downtrend/sideways), độ rộng
 python3 stock_openapi_gw.py portfolio-scan                quét danh mục của user: cờ tập trung/margin/T+2, score từng vị thế (quyền balance)
+python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG]
+                                                          toán size vị thế: entry, stop, ngân sách rủi ro (đồng) -> số cổ tối đa tròn xuống lô 100
 
 analyze là phân tích kỹ thuật ĐỊNH LƯỢNG phía server tính từ nến ngày (MA/RSI/MACD/Bollinger/vị trí giá/khối lượng):
 score cao/thấp KHÔNG phải khuyến nghị mua/bán — đó là đầu vào cho agent và user tự quyết. Mọi thành phần điểm đều kèm lý do đọc được.
 Trước khi đề xuất giao dịch một mã, nên đọc analyze của mã đó + market-scan để biết bối cảnh thị trường, và ĐỌC KỸ riskFlags
 (sát trần/sàn, RSI quá nóng/quá bán, phân kỳ độ rộng…) — cờ rủi ro quan trọng hơn score tổng.
 
+Ngoài score, analyze còn trả:
+- patterns: mô hình nến Nhật trên các nến cuối (doji, hammer, nhấn chìm, sao mai/sao hôm…) — xác nhận ngắn hạn, cần phiên sau xác nhận.
+- weeklyTrend: xu hướng khung TUẦN (resample từ nến ngày). Phân kỳ khung (ngày tăng/tuần giảm) có cảnh báo trong dataNotes.
+- history: thống kê quá khứ của trạng thái tương tự trên chính mã này — bao nhiêu lần, win rate và lợi suất trung bình/trung vị/xấu nhất sau 5/10/20 phiên.
+  Mẫu nhỏ, không trượt giá/phí — đọc như tham khảo định tính, TUYỆT ĐỐI không trình bày như xác suất tương lai.
+- session: phiên giao dịch lúc phân tích (ATO/liên tục/nghỉ trưa/ATC/đóng cửa) — biết dữ liệu live hay chốt phiên.
+- Khối ngoại phiên hiện tại được cộng vào điểm (component "foreign") khi có dữ liệu.
+
+size là TOÁN quản trị rủi ro thuần túy trên con số user nhập: không phải khuyến nghị, chưa gồm phí/thuế/trượt giá.
+Dùng khi user hỏi "mua bao nhiêu cổ" — hỏi user chấp nhận mất bao nhiêu nếu sai (ngân sách rủi ro), stop ở đâu (tham chiếu hỗ trợ/ATR trong analyze), rồi tính.
+
 Mã chứng khoán Việt Nam viết HOA: HPG, VNM, FPT… Giá trong kết quả là đồng nguyên (27500 = 27.500đ — cẩn thận: nhiều nguồn khác dùng nghìn đồng).
 Biên độ trần/sàn theo sàn: HOSE ±7%, HNX ±10%, UPCOM ±15% (tham chiếu là giá đóng cửa phiên trước).
+Bước giá lệnh LO: HOSE 10đ (dưới 10.000đ), 50đ (10.000–49.950đ), 100đ (từ 50.000đ); HNX/UPCOM 100đ mọi giá — server trung gian kiểm trước khi gửi, giá lẻ bước bị 400 kèm giá hợp lệ gần nhất.
 
 ### Phiên giao dịch (giờ Việt Nam, UTC+7)
 - HOSE: ATO 9:00~9:15 (khớp định kỳ mở cửa), liên tục 9:15~11:30, nghỉ trưa, liên tục 13:00~14:30, ATC 14:30~14:45 (khớp định kỳ đóng cửa).
@@ -314,9 +328,10 @@ GET  /api/stocks/{mã}/chart?period=day|week|minute&unit=5&count=60&date=YYYYMMD
 GET  /api/stocks/{mã}/orderbook   → {"asks": [{"price","qty"}...], "bids": [...]}
 GET  /api/stocks/{mã}/profile     → thông tin niêm yết
 GET  /api/stocks/{mã}/investors   → giao dịch khối ngoại
-GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"score", "label", "components": [{"key","label","points","detail"}], "riskFlags", "indicators": {...}, "limits": {...}} — 422 khi thiếu nến
-GET  /api/analyze/market           → trạng thái VNINDEX: {"regime", "regimeDetail", "breadth", "indicators", "riskFlags"}
+GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"score", "label", "components", "riskFlags", "indicators", "limits", "patterns", "weeklyTrend", "history", "session"} — 422 khi thiếu nến
+GET  /api/analyze/market           → trạng thái VNINDEX: {"regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session"}
 GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "cashWeightPct"}
+GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"shares", "rawShares", "capital", "actualRisk", "rewardRiskRatio", "notes"} — thuần toán, không gọi DNSE
 GET  /api/index/{VNINDEX|VN30|HNXINDEX|HNX30|UPCOM}[/chart?...]
 GET  /api/balance                 → {"holdings": [...], "totals": {...}}
 GET  /api/cash                    → số dư tiền, sức mua

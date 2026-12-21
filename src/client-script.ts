@@ -30,12 +30,15 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py analyze HPG                   phân tích kỹ thuật định lượng một mã (điểm tín hiệu, cờ rủi ro)
   python3 stock_openapi_gw.py market-scan                   trạng thái thị trường theo VNINDEX (regime, độ rộng)
   python3 stock_openapi_gw.py portfolio-scan                quét rủi ro danh mục (tập trung, margin, T+2)
+  python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG]
+                                                          toán size vị thế: giá mua, giá cắt lỗ, ngân sách rủi ro (đồng)
+                                                          -> số cổ tối đa tròn lô 100. KHÔNG phải khuyến nghị
   python3 stock_openapi_gw.py balance                     danh mục đầu tư
   python3 stock_openapi_gw.py cash                        số dư tiền và sức mua
   python3 stock_openapi_gw.py history [--from 20261101] [--to 20261211]
                                                           lịch sử lệnh (mọi trạng thái, mặc định 30 ngày gần nhất)
   python3 stock_openapi_gw.py available HPG buy 25000     sức mua/bán cho mã ở mức giá (buy hoặc sell, giá đồng)
-  python3 stock_openapi_gw.py buy HPG 100                 xem trước mua thị giá/ATO tùy phiên (lệnh CHƯA đi)
+  python3 stock_openapi_gw.py buy HPG 100                 xem trước mua thị giá (lệnh CHƯA đi; xem trước kèm cảnh báo phiên)
   python3 stock_openapi_gw.py buy HPG 100 25000           xem trước mua giới hạn 25.000đ
   python3 stock_openapi_gw.py buy HPG 100 --type atc      xem trước mua ATC (type: market, limit, ato, atc)
   python3 stock_openapi_gw.py buy HPG 100 [giá] --confirm [--wait 20]
@@ -245,6 +248,16 @@ def portfolio_scan():
     return _call("GET", "/analyze/portfolio")
 
 
+def position_size(entry, stop, risk, target=None, code=None):
+    """Toán size vị thế: rủi ro tối đa risk đồng nếu chạm stop -> số cổ tối đa (tròn xuống lô 100)"""
+    params = [("entry", entry), ("stop", stop), ("risk", risk)]
+    if target is not None:
+        params.append(("target", target))
+    if code:
+        params.append(("code", code))
+    return _call("GET", "/analyze/size" + _query(params))
+
+
 def balance():
     """Danh mục đầu tư. truncated true nghĩa là danh sách bị cắt bớt"""
     return _call("GET", "/balance")
@@ -442,6 +455,10 @@ def _run(cmd, rest, opts):
         return market_scan()
     if cmd == "portfolio-scan" and not rest:
         return portfolio_scan()
+    if cmd == "size" and len(rest) == 3:
+        entry, stop, risk = _ints(rest, "size 25500 24000 10000000")
+        target = opts.get("--target")
+        return position_size(entry, stop, risk, int(target) if target else None, opts.get("--code"))
     if cmd == "balance" and not rest:
         return balance()
     if cmd == "cash" and not rest:

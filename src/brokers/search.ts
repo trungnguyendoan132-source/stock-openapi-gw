@@ -1,12 +1,12 @@
 /**
- * 종목 검색의 맞추기 규칙 (키움·토스 공통). 목록을 받는 것은 증권사가 하고, 여기서는 고르기만 한다.
+ * Quy tắc khớp tìm kiếm mã chứng khoán. Danh mục do tầng broker cung cấp (DNSE: danh mục nhúng), đây chỉ lọc/xếp.
  */
 
 const SEARCH_LIMIT = 20;
 
 /**
- * 이름 일부(대소문자 무시) 또는 종목코드가 같은 것. 코드나 이름이 똑같은 것을 앞에 (나머지는 목록 순서), 최대 20개.
- * 더 있으면 truncated. items 는 바꾸지 않는다
+ * Khớp một phần tên (không phân biệt hoa thường) hoặc trùng mã. Kết quả trùng mã/tên chính xác xếp trước
+ * (còn lại giữ thứ tự danh mục), tối đa 20. Nhiều hơn thì truncated. Không thay đổi items đầu vào.
  */
 export function matchStocks<T extends { code: string; name: string }>(items: readonly T[], q: string): { query: string; items: T[]; truncated: boolean } {
   const lower = q.toLowerCase();

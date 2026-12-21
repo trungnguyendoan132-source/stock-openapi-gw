@@ -17,9 +17,9 @@ Không HTS, không app chứng khoán — chỉ cần AI agent và tài khoản 
 | Nhóm | Tính năng |
 |---|---|
 | **Thị trường** | Giá hiện tại, chart nến ngày/tuần/phút, dư lệnh (sổ giá), thông tin niêm yết, tìm mã theo tên (1.515 mã HOSE/HNX/UPCOM nhúng sẵn), chỉ số VNINDEX/VN30/HNX/UPCOM, giao dịch khối ngoại |
-| **Decision-support** ⭐ | Phân tích kỹ thuật định lượng một mã (`analyze`): điểm tín hiệu −100…+100 với từng thành phần giải thích được (xu hướng, động lượng, khối lượng, vị trí giá, biến động) + cờ rủi ro chuyên biệt TTCK VN (sát trần/sàn, RSI quá nóng, phân kỳ độ rộng). Trạng thái thị trường (`market-scan`): regime VNINDEX. Quét danh mục (`portfolio-scan`): cờ tập trung, margin, T+2 chưa về, điểm từng vị thế |
+| **Decision-support** ⭐ | Phân tích kỹ thuật định lượng một mã (`analyze`): điểm tín hiệu −100…+100 với từng thành phần giải thích được + cờ rủi ro chuyên biệt TTCK VN (sát trần/sàn, RSI quá nóng, phân kỳ độ rộng). Mô hình nến Nhật (doji, hammer, nhấn chìm, sao mai/hôm). Xu hướng khung tuần + cảnh báo phân kỳ đa khung. **Thống kê lịch sử tín hiệu** trên chính mã đó: trạng thái tương tự xảy ra bao nhiêu lần, win rate và lợi suất sau 5/10/20 phiên. Dòng khối ngoại cộng vào điểm. Ngữ cảnh phiên (ATO/liên tục/ATC). Trạng thái thị trường (`market-scan`): regime VNINDEX. Quét danh mục (`portfolio-scan`): cờ tập trung, margin, T+2. Toán size vị thế (`size`): ngân sách rủi ro → số cổ tối đa tròn lô 100 |
 | **Tài khoản** | Danh mục (giá vốn, lãi/lỗ, số bán được ngay sau T+2), số dư tiền, sức mua/bán, lịch sử lệnh, khớp trong ngày |
-| **Giao dịch** | Mua/bán: thị giá (MTL), giới hạn (LO), ATO, ATC — xem trước → duyệt → mới đặt. Sửa lệnh (hủy-thay của DNSE), hủy lệnh. Chống gửi trùng, kiểm khớp sau đặt |
+| **Giao dịch** | Mua/bán: thị giá (MTL), giới hạn (LO), ATO, ATC — xem trước → duyệt → mới đặt. Sửa lệnh (hủy-thay của DNSE), hủy lệnh. Chống gửi trùng, kiểm khớp sau đặt. Kiểm trước khi gửi: biên trần/sàn, bước giá theo sàn (HOSE 10/50/100đ, HNX/UPCOM 100đ). Xem trước kèm cảnh báo phiên (ATO/ATC cấm sửa hủy, nghỉ trưa lệnh chờ) |
 | **An toàn** | Mọi lệnh phải có xem trước và duyệt. OTP trading token 8 giờ của DNSE (email/smart OTP). Key API không bao giờ lưu thô trên server |
 
 ## Vì sao có lớp decision-support

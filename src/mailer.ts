@@ -1,8 +1,8 @@
 /**
- * 메일 발송 (Cloudflare Email Sending REST API) + 예산.
- * 월 3,000통 안에서 하루 예산으로 나눠 쓰고, 같은 주소로는 자주 보내지 않는다.
- * 카운터는 자기 JSON 파일에 저장해 재시작해도 이어진다. 주소는 sha256 으로만 저장한다.
- * 본문·주소·토큰은 로그에 남기지 않는다.
+ * Gửi mail (Cloudflare Email Sending REST API) + ngân sách.
+ * Trong hạn mức tháng thì chia theo ngân sách ngày, và không gửi dồn vào cùng một địa chỉ.
+ * Bộ đếm lưu trong file JSON riêng nên restart vẫn nối tiếp. Địa chỉ chỉ lưu dạng sha256.
+ * Nội dung/địa chỉ/token không bao giờ ghi log.
  */
 
 import { createHash } from 'node:crypto';
@@ -10,12 +10,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 
 export type MailKind = 'confirm' | 'recover' | 'admin';
-/** senderName: 보내는 이 이름 (받는 사람의 증권사 서버 이름). 없으면 SENDER_NAME */
+/** senderName: tên người gửi (tên server chứng khoán của người nhận). Không có thì SENDER_NAME */
 export interface MailMessage { to: string; subject: string; text: string; html: string; senderName?: string }
 export type SendFn = (m: MailMessage) => Promise<{ ok: boolean; status: number }>;
 
-/** 보내는 이 이름의 기본값 (키움 메일과 증권사를 모르는 메일) */
-export const SENDER_NAME = '키움 중계 서버';
+/** Tên người gửi mặc định */
+export const SENDER_NAME = 'server trung gian chứng khoán';
 
 export function cloudflareSender(
   cfg: { accountId: string; apiToken: string; from: string; replyTo: string | null },
@@ -46,10 +46,10 @@ export function cloudflareSender(
   };
 }
 
-/** reserve: 그 종류의 오늘 남은 양이 keep 통 이하라 보내지 않음 (거절 알림이 운영자 발송 예비분을 남길 때) */
+/** reserve: hôm nay loại này còn ≤ keep bức nên không gửi (để giữ phần dự trữ của operator) */
 export type SendOutcome = 'sent' | 'budget' | 'throttled' | 'reserve' | 'failed';
 type Budget = { confirm: number; recover: number; admin: number; monthly: number };
-/** 관리 화면의 발송 현황: 오늘(한국 시간)·이번 달 보낸 수, 429 로 공개 발송을 멈춘 시각, 설정된 한도 */
+/** Tình hình gửi trên màn hình admin: hôm nay (giờ VN)·tháng này đã gửi, mốc dừng gửi vì 429, hạn mức cấu hình */
 export interface MailStats {
   day: string;
   month: string;
@@ -73,11 +73,11 @@ interface State {
   month: string;
   sent: Record<MailKind, number>;
   monthTotal: number;
-  /** 429 로 공개 발송을 멈춘 시각(ms). 지나면 풀린다 */
+  /** Mốc dừng gửi vì 429 (ms). Qua mốc thì mở lại */
   blockedUntil: number | null;
-  /** 오늘 실패한 발송 수 (재시도하지 않고 기록만 한다) */
+  /** Số gửi thất bại hôm nay (không thử lại, chỉ ghi nhận) */
   failed: number;
-  /** 주소 sha256 → 마지막 발송 시각과 오늘 발송 수. confirm·recover 만 센다 */
+  /** sha256 địa chỉ → mốc gửi cuối và số gửi hôm nay. Chỉ đếm confirm/recover */
   addrs: Record<string, { last: number; count: number }>;
 }
 
@@ -99,7 +99,7 @@ export class Mailer {
     this.roll();
   }
 
-  /** 검사만 한다 (세지 않는다). 호출자는 링크를 만들기 전에 먼저 확인한다. keep: 이 종류의 오늘 남은 양이 이만큼 이하이면 보내지 않는다 */
+  /** Chỉ kiểm (không đếm). Caller kiểm trước khi tạo link. keep: còn lại hôm nay của loại này ≤ mức này thì không gửi */
   allow(kind: MailKind, to: string, keep = 0): 'ok' | 'budget' | 'throttled' | 'reserve' {
     this.roll();
     const s = this.state;
@@ -117,7 +117,7 @@ export class Mailer {
   }
 
   async send(kind: MailKind, m: MailMessage, keep = 0): Promise<SendOutcome> {
-    // 검사와 예약을 같은 동기 구간에서 한다. 보내는 동안 들어온 요청도 예약된 수를 본다 (예비분 keep 도 정확히 지켜진다)
+    // Kiểm và đặt chỗ trong cùng một đoạn đồng bộ. Request tới trong lúc đang gửi cũng thấy số đã đặt (keep chính xác)
     const verdict = this.allow(kind, m.to, keep);
     if (verdict !== 'ok') return verdict;
     const s = this.state;
@@ -140,7 +140,7 @@ export class Mailer {
       this.save();
       return 'sent';
     }
-    // 실패: 예약을 정확히 되돌린다 (보내는 사이 날·달이 바뀌었으면 이미 비워진 카운터는 건드리지 않는다)
+    // Thất bại: hoàn lại chỗ chính xác (nếu trong lúc gửi mà sang ngày/tháng mới thì bộ đếm đã reset — không đụng)
     if (s.day === day) {
       s.sent[kind]--;
       if (key !== null) {
@@ -168,7 +168,7 @@ export class Mailer {
     };
   }
 
-  /** 날·달이 바뀌었으면 카운터를 비우고, 지난 429 차단을 푼다 */
+  /** Sang ngày/tháng mới thì reset bộ đếm, mở lại chặn 429 đã hết hạn */
   private roll(): void {
     const s = this.state;
     const now = this.now();

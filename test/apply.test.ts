@@ -21,7 +21,7 @@ const NOTICE_VERSION = DNSE_NOTICE.version;
 const ORIGIN = 'https://gw.test';
 const CONTACT = 'help@example.com';
 const BUDGET = { confirm: 50, recover: 20, admin: 30, monthly: 2700 };
-/** KST 로 2026-12-11 12:00:00 */
+/** 2026-12-11 12:00:00 giờ VN */
 const T0 = Date.UTC(2026, 11, 11, 3, 0, 0);
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -40,7 +40,7 @@ function setup(o: Opts = {}) {
   const store = new Store(join(dir, 'users.json'), now);
   store.setMeta({ applyOpen: o.open ?? true });
   const sent: MailMessage[] = [];
-  /** gate: 보내는 중인 채로 붙잡아 둔다 (풀 때까지 'sent' 를 돌려주지 않는다) */
+  /** gate: giữ ở trạng thái đang gửi (chưa trả 'sent' tới khi thả) */
   const mail: { fail: boolean; gate: Promise<void> | null } = { fail: false, gate: null };
   const send: SendFn = async (m) => {
     if (mail.fail) return { ok: false, status: 500 };
@@ -70,9 +70,9 @@ function setup(o: Opts = {}) {
   };
   const app = createApp(deps);
   let ipSeq = 0;
-  /** 요청마다 다른 IP (IP 한도에 걸리지 않게) */
+  /** mỗi request một IP khác nhau (không dính giới hạn IP) */
   const freshIp = () => `198.51.100.${++ipSeq}`;
-  /** 메일은 응답 뒤에 나간다: 응답을 받은 다음 발송과 링크 저장이 끝나기를 기다렸다가 돌려준다 */
+  /** mail đi sau response: nhận response xong chờ gửi mail và lưu link hoàn tất rồi mới trả */
   const post = async (
     path: string,
     form: Form = {},
@@ -122,7 +122,7 @@ function pending(store: Store, email: string) {
   return a;
 }
 
-/** 메일이 있는 사용자를 그 상태로 만든다. active·suspended 는 접속 토큰도 돌려준다 */
+/** Đưa user có mail vào trạng thái đó. active/suspended trả kèm access token */
 function userWith(store: Store, email: string, status: User['status']): { user: User; token: string | null } {
   const a = pending(store, email);
   const u = store.approveApplication(a.id, 'real', ['info', 'balance']);
@@ -141,10 +141,10 @@ function assertSent(r: Response) {
   assert.equal(r.headers.get('location'), '/apply/sent');
 }
 
-/** 지금 대기 중인 promise 작업(가짜 발송, 링크 저장)이 모두 끝나기를 기다린다. 가짜 발송은 타이머를 쓰지 않는다 */
+/** Chờ mọi promise đang chờ xong (gửi giả, lưu link). Gửi giả không dùng timer */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-// ── 열림 조건 ─────────────────────────────────────────
+// ── Điều kiện mở ─────────────────────────────────────────
 
 test('closed unless mailer, turnstile, contact and the switch are all set', async () => {
   for (const missing of ['open', 'mailer', 'turnstile', 'contact'] as const) {
@@ -190,7 +190,7 @@ test('the apply form has every notice item, privacy, age and the name help', asy
   assert.ok(html.includes('data-sitekey="site-key-test"'));
 });
 
-// ── 검사 ─────────────────────────────────────────────
+// ── Kiểm tra ─────────────────────────────────────────────
 
 test('missing consent item → 400 and no mail', async () => {
   const s = setup();
@@ -226,7 +226,7 @@ test('bad fields → 400 and no mail', async () => {
 
 test('an address longer than 254 characters → 400 and no mail', async () => {
   const s = setup();
-  // 254자로 자르면 여전히 메일 주소 모양이다 (a@bbb…b.co): 자른 주소로 보내면 안 된다
+  // cắt 254 ký tự vẫn là dạng địa chỉ mail (a@bbb…b.co): không được gửi tới địa chỉ cắt
   const long = `a@${'b'.repeat(249)}.com`;
   assert.equal(long.length, 255);
   const r = await s.post('/apply', applyForm(long));
@@ -272,7 +272,7 @@ test('Turnstile gets the raw cf-connecting-ip', async () => {
   assert.deepEqual(s.turnstile, [{ token: 'pass', ip: '2001:db8:1:2::abcd' }]);
 });
 
-// ── 같은 주소 반복 ────────────────────────────────────
+// ── Lặp cùng địa chỉ ────────────────────────────────────
 
 test('repeat applications send at most one mail', async () => {
   const s = setup();
@@ -335,7 +335,7 @@ test('a failed send changes nothing', async () => {
   assert.equal(s.store.peekLink(first)?.kind, 'confirm', 'earlier link still works');
 });
 
-// ── 상태별 메일 ───────────────────────────────────────
+// ── Mail theo trạng thái ───────────────────────────────────────
 
 test('pending applicant can cancel from the status mail', async () => {
   const s = setup();
@@ -486,7 +486,7 @@ test('recover restarts the 24 hours of an unconfirmed application', async () => 
   const token = tokenIn(s.sent[1]);
   assert.ok(token);
   s.clock.t += 23 * HOUR;
-  s.store.purgeExpired(); // 서버는 매시간 정리한다
+  s.store.purgeExpired(); // server dọn mỗi giờ
   const a = s.store.findApplicationByEmail('a@example.com');
   assert.equal(a?.state, 'unconfirmed', 'still there 23 hours after the second mail');
   assert.equal(a?.name, 'Nguyễn Văn A', 'same content');
@@ -565,7 +565,7 @@ test('recover is closed without mailer, turnstile or contact', async () => {
   }
 });
 
-// ── 남용 방지 ─────────────────────────────────────────
+// ── Chống lạm dụng ─────────────────────────────────────────
 
 test('other-site POST is refused', async () => {
   const s = setup();
@@ -577,7 +577,7 @@ test('other-site POST is refused', async () => {
   }
   assert.equal(s.sent.length, 0);
   assert.equal(s.turnstile.length, 0);
-  // Origin 이 없어도 브라우저가 same-origin 이라고 하면 받는다
+  // không có Origin mà browser bảo same-origin thì vẫn nhận
   assertSent(await s.post('/apply', applyForm('a@example.com'), { origin: null, secFetchSite: 'same-origin' }));
 });
 
@@ -599,12 +599,12 @@ test('fourth application from one IP in a day is refused', async () => {
   assert.equal(s.sent.length, 3);
   assert.equal(s.store.findApplicationByEmail('u3@example.com'), undefined);
 
-  // 같은 /64 의 IPv6 는 함께 센다
+  // IPv6 cùng /64 tính chung
   for (let i = 0; i < 3; i++) assertSent(await s.post('/apply', applyForm(`v${i}@example.com`), { ip: `2001:db8:5:6::${i + 1}` }));
   assert.equal((await s.post('/apply', applyForm('v3@example.com'), { ip: '2001:db8:5:6:ffff::9' })).status, 429);
   assert.equal(s.turnstile.at(-1)?.ip, '2001:db8:5:6:ffff::9', 'Turnstile still got the raw address');
 
-  // 다음 날(한국 시간)에는 다시 받는다
+  // sang ngày hôm sau (giờ VN) thì nhận lại
   s.clock.t += DAY;
   assertSent(await s.post('/apply', applyForm('u4@example.com'), { ip: '198.51.100.200' }));
 });
@@ -613,7 +613,7 @@ test('sixth recover from one IP in a day is refused', async () => {
   const s = setup();
   for (let i = 0; i < 5; i++) assertSent(await s.post('/recover', recoverForm(`n${i}@example.com`), { ip: '198.51.100.201' }));
   assert.equal((await s.post('/recover', recoverForm('n5@example.com'), { ip: '198.51.100.201' })).status, 429);
-  // 신청 한도와는 따로 센다
+  // tính riêng với giới hạn đơn
   assertSent(await s.post('/apply', applyForm('a@example.com'), { ip: '198.51.100.201' }));
 });
 
@@ -628,12 +628,12 @@ test('pending cap 30', async () => {
   assert.equal(r.status, 503);
   assert.equal(s.sent.length, 1);
   assert.equal(s.store.findApplicationByEmail('second@example.com'), undefined);
-  // 등록된 주소도 같은 답 (가입 여부를 알 수 없게). 그런 사용자는 /recover 를 쓴다
+  // địa chỉ đã đăng ký cũng cùng một trả lời (không lộ đã đăng ký hay chưa). User đó dùng /recover
   userWith(s.store, 'u@example.com', 'active');
   assert.equal((await s.post('/apply', applyForm('u@example.com'))).status, 503);
   assertSent(await s.post('/recover', recoverForm('u@example.com')));
   assert.equal(s.sent.length, 2);
-  // 대기 중인 신청자는 /recover 로 취소 링크를 받는다
+  // người đang chờ duyệt nhận link hủy qua /recover
   assertSent(await s.post('/recover', recoverForm('p0@example.com')));
   assert.equal(s.sent.length, 3);
   assert.equal(s.store.peekLink(tokenIn(s.sent[2])!)?.kind, 'cancel');
@@ -651,7 +651,7 @@ test('Turnstile CSP only on /apply and /recover', async () => {
     const html = await r.text();
     assert.ok(html.includes(`<script src="${TURNSTILE}/turnstile/v0/api.js"`), path);
   }
-  // 다시 보여 주는 신청서에도 위젯이 있다
+  // form đơn hiện lại cũng có widget
   const again = await s.post('/apply', applyForm('a@example.com', { age: undefined }));
   assert.equal(again.status, 400);
   assert.ok(csp(again).includes(`script-src ${TURNSTILE}`));
@@ -715,14 +715,13 @@ test('privacy page lists the items and the operator contact', async () => {
   }
   assert.ok(html.includes(CONTACT));
   assert.match(html, /Cloudflare/);
-  // /recover 의 중단 요청 링크는 사용 중인 사용자에게만 간다. 나머지는 문의처로
+  // link yêu cầu dừng của /recover chỉ gửi user đang dùng. Còn lại thì liên hệ operator
   const rights = PRIVACY_ITEMS.find((item) => item.title === 'Quyền của bạn')!.text;
   assert.match(rights, /user đang dùng[^.]*\/recover/);
   assert.match(rights, /chưa nhập key và các yêu cầu khác: liên hệ operator/);
-  assert.ok(!rights.includes('겹쳐'), 'no stopped-for-overlap state any more');
 });
 
-// ── 키 거절과 자동 거절 ───────────────────────────────
+// ── Key bị từ chối và tự động từ chối ───────────────────────────────
 
 test('a key pinned to someone else stops nobody and mails nobody', async () => {
   const s = setup();

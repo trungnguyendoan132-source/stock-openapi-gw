@@ -149,6 +149,14 @@ function setup(t: { broker: Broker<{ key: string }> }) {
   return { post, orderLog, user, store };
 }
 
+
+/** Tách sessionNote khỏi preview — nội dung phụ thuộc giờ VN lúc chạy test; hợp đồng chỉ là null hoặc chuỗi */
+const popNote = (b: Record<string, unknown>): Record<string, unknown> => {
+  const { sessionNote, ...rest } = b;
+  assert.ok(sessionNote === null || typeof sessionNote === 'string', 'sessionNote là null (giờ liên tục) hoặc chuỗi cảnh báo');
+  return rest;
+};
+
 const BUY = { code: 'HPG', qty: 100, type: 'market', confirm: true };
 
 test('hủy không confirm là preview: send không được gọi và không có gì trong nhật ký', async () => {
@@ -159,7 +167,7 @@ test('hủy không confirm là preview: send không được gọi và không c�
   assert.equal(r.status, 200);
   const body: any = await r.json();
   assert.equal(body.preview, true);
-  assert.deepEqual(body, { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'chưa gửi gì.', ...DNSE_KEYS });
+  assert.deepEqual(popNote(body), { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'chưa gửi gì.', ...DNSE_KEYS });
   assert.equal(t.count.send, 0);
   assert.equal(orderLog.recent(10).length, 0);
 
@@ -178,7 +186,7 @@ test('hủy không confirm là preview: send không được gọi và không c�
   };
   const tools = { log: orderLog, now: Date.now, recentOrders: new Map<string, number>() };
   const direct = await runPrepared(t.broker, { user, creds: { key: 'KEY-1' } }, p, false, tools, () => {});
-  assert.deepEqual(direct, { status: 200, body: { preview: true, order: { action: 'cancel' }, message: 'xem trước', ...DNSE_KEYS } });
+  assert.deepEqual({ ...direct, body: popNote(direct.body as Record<string, unknown>) }, { status: 200, body: { preview: true, order: { action: 'cancel' }, message: 'xem trước', ...DNSE_KEYS } });
   assert.equal(sends, 0);
   assert.equal(orderLog.recent(10).length, 0);
 });
@@ -307,8 +315,8 @@ test('broker không ghi đè được user, broker hay outcome trong nhật ký 
   });
   const { post, orderLog, user } = setup(t);
   const preview: any = await (await post('/api/orders/cancel', { orderNo: 'A-1', code: 'HPG' })).json();
-  assert.deepEqual(Object.keys(preview), ['preview', 'order', 'message', 'broker', 'brokerName']);
-  assert.deepEqual(preview, { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'xem trước', ...DNSE_KEYS });
+  assert.deepEqual(Object.keys(popNote(preview)), ['preview', 'order', 'message', 'broker', 'brokerName']);
+  assert.deepEqual(popNote(preview), { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'xem trước', ...DNSE_KEYS });
 
   const r = await post('/api/orders/cancel', { orderNo: 'A-1', code: 'HPG', confirm: true });
   assert.equal(r.status, 200);
@@ -338,7 +346,7 @@ test('broker không viết lại được câu trả lời qua toJSON trong prev
   });
   const { post, orderLog } = setup(t);
   const preview: any = await (await post('/api/orders/cancel', { orderNo: 'A-1', code: 'HPG' })).json();
-  assert.deepEqual(preview, { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'xem trước', ...DNSE_KEYS });
+  assert.deepEqual(popNote(preview), { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'xem trước', ...DNSE_KEYS });
 
   const r = await post('/api/orders/cancel', { orderNo: 'A-1', code: 'HPG', confirm: true });
   assert.equal(r.status, 200);
@@ -732,9 +740,9 @@ test('preview và kết quả lệnh mang broker/brokerName từ port, sau các 
   const tail = (b: Record<string, unknown>) => Object.keys(b).slice(-2);
   const { confirm: _confirm, ...preview } = BUY;
   const cases: [string, unknown, number, string[]][] = [
-    ['/api/orders/buy', preview, 200, ['preview', 'order', 'typeName', 'message', 'broker', 'brokerName']],
+    ['/api/orders/buy', preview, 200, ['preview', 'order', 'typeName', 'message', 'sessionNote', 'broker', 'brokerName']],
     ['/api/orders/buy', BUY, 200, ['ok', 'outcome', 'orderNo', 'message', 'order', 'fill', 'broker', 'brokerName']],
-    ['/api/orders/cancel', { orderNo: 'A-1', code: 'HPG' }, 200, ['preview', 'order', 'message', 'broker', 'brokerName']],
+    ['/api/orders/cancel', { orderNo: 'A-1', code: 'HPG' }, 200, ['preview', 'order', 'message', 'sessionNote', 'broker', 'brokerName']],
     ['/api/orders/cancel', CANCEL, 200, ['ok', 'outcome', 'orderNo', 'message', 'order', 'broker', 'brokerName']],
   ];
   for (const [path, body, status, keys] of cases) {
@@ -767,7 +775,7 @@ test('op không ghi đè được broker/brokerName qua preview hay reply', asyn
   });
   const { post } = setup(t);
   const preview: any = await (await post('/api/orders/cancel', { orderNo: 'A-1', code: 'HPG' })).json();
-  assert.deepEqual(preview, { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'xem trước', broker: 'dnse', brokerName: 'DNSE' });
+  assert.deepEqual(popNote(preview), { preview: true, order: { action: 'cancel', orderNo: 'A-1' }, message: 'xem trước', broker: 'dnse', brokerName: 'DNSE' });
   const r = await post('/api/orders/cancel', CANCEL);
   assert.deepEqual(await r.json(), {
     ok: true, outcome: 'accepted', orderNo: 'T-1', message: 'đã tiếp nhận', order: { action: 'cancel', orderNo: 'A-1' }, broker: 'dnse', brokerName: 'DNSE',
@@ -850,7 +858,7 @@ test('preview/kết quả lệnh DNSE mang broker dnse/DNSE sau các ô khác; c
 
   const previewBody = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
   assert.equal(previewBody.status, 200);
-  assert.deepEqual(Object.keys(previewBody.body), ['preview', 'order', 'typeName', 'message', 'broker', 'brokerName']);
+  assert.deepEqual(Object.keys(previewBody.body), ['preview', 'order', 'typeName', 'message', 'sessionNote', 'broker', 'brokerName']);
   assert.equal(previewBody.body.typeName, 'thị giá (MP)');
   assert.equal(previewBody.body.broker, 'dnse');
   assert.equal(previewBody.body.brokerName, 'DNSE');

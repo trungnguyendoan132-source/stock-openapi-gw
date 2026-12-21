@@ -218,6 +218,35 @@ test('GET /api/analyze/stocks/HPG: 200 với score/components/indicators/limits 
   assert.match(body.disclaimer as string, /không phải khuyến nghị/);
 });
 
+test('analyze route: trường mới patterns/weeklyTrend/history/session có mặt; khối ngoại chảy vào điểm khi DNSE có dữ liệu', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, (_, i) => 20 + i * 0.1));
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  for (const key of ['patterns', 'weeklyTrend', 'history', 'session']) {
+    assert.ok(key in body, `có trường ${key}`);
+  }
+  const session = body.session as Record<string, unknown>;
+  assert.ok(typeof session.phase === 'string' && typeof session.isContinuous === 'boolean');
+  const history = body.history as Record<string, unknown>;
+  assert.ok(Array.isArray(history.horizons), 'backtest-lite có 3 chân kỳ');
+  const weekly = body.weeklyTrend as Record<string, unknown>;
+  assert.ok(typeof weekly.state === 'string' && typeof weekly.detail === 'string');
+  // DNSE không trả khối ngoại (stub mặc định {}) thì không có component foreign
+  assert.ok(!(body.components as Array<Record<string, unknown>>).some((cp) => cp.key === 'foreign'));
+
+  // Có dữ liệu khối ngoại mua ròng thì component foreign xuất hiện với điểm dương
+  const seeded = setup();
+  seedAnalyze(seeded.fake, Array.from({ length: 150 }, (_, i) => 20 + i * 0.1));
+  seeded.fake.stub('/price/HPG/foreign-trading', { body: [{ buyQuantity: 800000, sellQuantity: 300000, buyValue: 1, sellValue: 1 }] });
+  const r2 = await seeded.get('/api/analyze/stocks/HPG');
+  const body2 = await r2.json() as Record<string, unknown>;
+  const foreign = (body2.components as Array<Record<string, unknown>>).find((cp) => cp.key === 'foreign');
+  assert.ok(foreign, 'có dữ liệu khối ngoại thì component foreign xuất hiện');
+  assert.ok((foreign!.points as number) > 0, 'mua ròng 500k → điểm dương');
+});
+
 test('thiếu nến: 422 và không gửi lệnh gì; thiếu quyền info: 403', async () => {
   const { get, fake } = setup();
   seedAnalyze(fake, Array.from({ length: 10 }, (_, i) => 25 + i * 0.1));

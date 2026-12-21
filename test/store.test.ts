@@ -15,11 +15,11 @@ function tempFile(): string {
 test('created user survives a reload from disk', () => {
   const file = tempFile();
   const a = new Store(file);
-  const u = a.createUser({ name: '홍길동', mode: 'mock', permissions: ['info', 'balance'] });
+  const u = a.createUser({ name: 'Nguyễn Văn A', mode: 'real', permissions: ['info', 'balance'] });
 
   const b = new Store(file);
   const loaded = b.getUser(u.id);
-  assert.equal(loaded?.name, '홍길동');
+  assert.equal(loaded?.name, 'Nguyễn Văn A');
   assert.deepEqual(loaded?.permissions, ['info', 'balance']);
   assert.equal(loaded?.status, 'active');
   assert.equal(loaded?.tokenHash, null);
@@ -81,12 +81,12 @@ test('unknown or malformed token finds nobody', () => {
   assert.equal(s.findUserByToken(''), undefined);
 });
 
-// ── 공개 신청: 사용자 필드, 링크, 신청 ─────────────────────
+// ── Đăng ký công khai: trường user, link, đơn ─────────────────────
 
 const consent = { version: '2026-12-11', at: '2026-12-11T00:00:00.000Z' };
 const applicationInput = {
-  email: 'user@example.com', name: '신청자', mode: 'mock' as const, permissions: ['info' as const],
-  reason: '연습용', consent,
+  email: 'user@example.com', name: 'Người đăng ký', mode: 'real' as const, permissions: ['info' as const],
+  reason: 'Dùng thử', consent,
 };
 
 test('new users start without email or consent, and carry only the known fields', () => {
@@ -120,7 +120,7 @@ test('link tokens are 32 random bytes and old 24-byte invite codes still work', 
   assert.equal(Buffer.from(s.prepareLink('consent', { userId: u.id }, DAY).raw, 'base64url').length, 32);
   assert.equal(Buffer.from(s.createInvite(u.id), 'base64url').length, 32);
 
-  // 이미 보낸 24바이트 코드: 해시로 찾으므로 길이와 상관없이 열린다
+  // Code 24 byte đã gửi: tìm theo hash nên mở được bất kể độ dài
   const oldCode = randomBytes(24).toString('base64url');
   const data = JSON.parse(readFileSync(file, 'utf8'));
   data.links.push({ hash: sha256(oldCode), kind: 'invite', subject: { userId: u.id }, expiresAt: Date.now() + DAY, usedAt: null });
@@ -251,13 +251,13 @@ test('applications are stored with a normalised email and replaced while unconfi
   assert.equal(first.confirmedAt, null);
   assert.equal(s.findApplicationByEmail('USER@example.com')?.id, first.id);
 
-  const second = s.upsertApplication({ ...applicationInput, name: '다시' });
+  const second = s.upsertApplication({ ...applicationInput, name: 'Lại' });
   assert.equal(s.listApplications().length, 1);
-  assert.equal(second.name, '다시');
+  assert.equal(second.name, 'Lại');
   assert.notEqual(second.id, first.id);
 
   const chosen = randomUUID();
-  const third = s.upsertApplication({ ...applicationInput, name: '또' }, chosen);
+  const third = s.upsertApplication({ ...applicationInput, name: 'Nữa' }, chosen);
   assert.equal(third.id, chosen);
   assert.equal(s.listApplications().length, 1);
 });
@@ -304,7 +304,7 @@ test('approve copies consent and deletes the application', () => {
   const u = s.approveApplication(app.id, 'real', ['info']);
   assert.equal(u.status, 'approved');
   assert.equal(u.email, 'user@example.com');
-  assert.equal(u.name, '신청자');
+  assert.equal(u.name, 'Người đăng ký');
   assert.equal(u.mode, 'real');
   assert.deepEqual(u.permissions, ['info']);
   assert.deepEqual(u.consent, consent);

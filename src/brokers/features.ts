@@ -1,8 +1,8 @@
 /**
  * Bảng tính năng theo công ty chứng khoán: công ty nào làm được tính năng nào. Một bảng này quyết định
  * 501 (không có tính năng), 400 (chỉ nhận một số giá trị), và GET /api/me features.
- * Relay chuyên biệt TTCK Việt Nam: đã cắt các tính năng riêng của thị trường Hàn (theme, 업종, 공매도,
- * 신용, lệnh điều kiện, 예약주문, 뉴스…) vì TTCK Việt Nam/DNSE không có khái niệm tương đương qua API.
+ * Relay chuyên biệt TTCK Việt Nam: đã cắt các tính năng riêng của thị trường Hàn (theme, ngành Hàn, bán khống,
+ * margin kiểu Hàn, lệnh điều kiện, lệnh đặt trước, tin tức…) vì TTCK Việt Nam/DNSE không có khái niệm tương đương qua API.
  */
 
 import type { Ops } from './ops.ts';
@@ -35,7 +35,7 @@ export const FEATURE_OPS: Record<Feature, readonly (keyof Ops)[]> = {
   index: ['indexInfo'],
   'index-chart': ['indexChart'],
   investors: ['stockInvestors'],
-  analyze: ['stockChart', 'stockInfo', 'indexChart', 'indexInfo', 'balance'],
+  analyze: ['stockChart', 'stockInfo', 'indexChart', 'indexInfo', 'balance', 'stockInvestors'],
   balance: ['balance'],
   cash: ['cash'],
   history: ['orderHistory'],

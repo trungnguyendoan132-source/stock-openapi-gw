@@ -200,7 +200,7 @@ export function planFor(
   }
 }
 
-/** 운영자가 신청을 거절할 때 (링크 없음). 서버 이름은 그 신청의 증권사 것 */
+/** Khi operator từ chối đơn (không có link). Tên server theo đơn đó */
 export function rejectionPlan(contact: string | null | undefined, application: Pick<Application, 'broker'>): Plan {
   const n = serviceName(application.broker);
   return {
@@ -211,7 +211,7 @@ export function rejectionPlan(contact: string | null | undefined, application: P
   };
 }
 
-/** 유효 시간 문구: "7일", "24시간" */
+/** Cụm thời hạn: "7 ngày", "24 giờ" */
 export function validity(ttlMs: number): string {
   return ttlMs > DAY_MS && ttlMs % DAY_MS === 0 ? `${ttlMs / DAY_MS} ngày` : `${Math.round(ttlMs / HOUR_MS)} giờ`;
 }
@@ -239,11 +239,11 @@ function compose(to: string, plan: Plan, url: string | null): MailMessage {
 export type DeliverOutcome = SendOutcome | 'unsaved';
 
 /**
- * 한 통 보낸다: 한도 확인 → 링크 준비 → 발송 → 'sent' 이고 그 사이 상태가 그대로일 때만 저장(save → commit).
- * 한도 확인·링크 준비·발송 예약은 첫 await 전에 끝난다 (부르는 쪽이 기다리지 않아도 같은 주소의 다음 요청이 예약을 본다).
- * 한도에 걸리거나 발송이 실패하면 아무것도 바꾸지 않는다. 던지지 않는다 (등록된 주소만 500 을 받으면 가입 여부가 드러난다).
- * keep: 그 종류의 오늘 남은 양이 이만큼 이하이면 보내지 않는다 (거절 알림은 ADMIN_MAIL_RESERVE).
- * 결과는 관리 화면이 운영자에게 알리는 데 쓴다 (공개 신청은 쓰지 않는다).
+ * Gửi một bức: kiểm hạn mức → chuẩn bị link → gửi → chỉ lưu khi 'sent' và trạng thái không đổi trong lúc đó (save → commit).
+ * Kiểm hạn mức/chuẩn bị link/đặt chỗ gửi xong trước await đầu tiên (request kế tiếp cùng địa chỉ thấy chỗ đã đặt kể cả caller chưa chờ).
+ * Hết hạn mức hoặc gửi thất bại thì không đổi gì. Không ném (chỉ địa chỉ đã đăng ký nhận 500 — lộ việc đã đăng ký hay chưa).
+ * keep: hôm nay loại này còn ≤ mức này thì không gửi (thông báo từ chối dùng ADMIN_MAIL_RESERVE).
+ * Kết quả để màn hình admin báo cho operator (đăng ký công khai không dùng).
  */
 export async function deliver(
   d: MailDeps, kind: MailKind, to: string, plan: Plan, unchanged: () => boolean, keep = 0,

@@ -14,6 +14,7 @@ import { InputError, isPrice, parseConfirm, type AmendAction, type OrderInput } 
 import type { OrderSession } from '../ops.ts';
 import type { PreparedOrder } from '../../orders.ts';
 import { loanPackages, orderStatus, pickCashPackage, sideOf } from './account.ts';
+import { searchListing } from './listing.ts';
 import { DnseError } from './errors.ts';
 import { asRow, numOf, str, type MarketCtx as Ctx, vnd } from './market.ts';
 
@@ -54,6 +55,32 @@ async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | 
   }
 }
 
+/**
+ * Bước giá theo sàn (quy định HOSE/HNX/UPCOM):
+ * - HOSE: < 10.000đ bước 10đ; 10.000–49.950đ bước 50đ; từ 50.000đ bước 100đ
+ * - HNX, UPCOM: bước 100đ cho mọi giá
+ * Mã không có trong danh mục nhúng (chứng quyền, mã mới) thì bỏ qua — DNSE kiểm cuối.
+ */
+export function tickStep(exchange: string, price: number): number {
+  if (exchange === 'HOSE') {
+    if (price < 10_000) return 10;
+    if (price < 50_000) return 50;
+    return 100;
+  }
+  return 100;
+}
+
+/** Thông điệp lỗi bước giá — null khi hợp lệ hoặc không biết sàn */
+export function tickViolation(code: string, price: number): string | null {
+  const listed = searchListing(code);
+  if (!listed) return null;
+  const step = tickStep(listed.exchange, price);
+  if (price % step === 0) return null;
+  const lo = Math.floor(price / step) * step;
+  const hi = lo + step;
+  return `Giá ${price.toLocaleString('vi-VN')}đ không chẵn bước giá ${step}đ của sàn ${listed.exchange} — giá hợp lệ gần nhất: ${lo.toLocaleString('vi-VN')}đ hoặc ${hi.toLocaleString('vi-VN')}đ. Không gửi lệnh.`;
+}
+
 /** Gói vay cho lệnh: cache theo user+mã trong phiên (gói ít khi đổi). Cho phép body ghi đè */
 export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, number | null>) {
   return async (_ctx: Ctx, symbol: string): Promise<number | null> => {
@@ -90,6 +117,8 @@ export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, ti
       if (band.ceiling !== null && band.floor !== null && (order.price! > band.ceiling || order.price! < band.floor)) {
         throw new InputError(`Giá ${order.price}đ ngoài biên dao động hôm nay của ${order.code} (sàn ${band.floor}đ – trần ${band.ceiling}đ). Không gửi lệnh.`);
       }
+      const tickErr = tickViolation(order.code, order.price!);
+      if (tickErr) throw new InputError(tickErr);
     }
     if (order.qty < 1) throw new InputError('qty phải là số nguyên dương (lô chẵn 100; lô lẻ vẫn khớp phiên liên tục).');
 

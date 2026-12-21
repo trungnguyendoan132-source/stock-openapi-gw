@@ -1,6 +1,6 @@
 /**
- * 초당 1회처럼 호출 한도가 낮은 키움 TR(뉴스, 예약주문 조회)을 사용자·TR 마다 차례로 보낸다.
- * 앞 호출이 끝나고 gapMs 가 지나야 다음 호출이 나간다 (동시에 와도 줄을 세움).
+ * Giãn nhịp gọi API theo khóa (user/endpoint): DNSE giới hạn tần suất theo tài khoản,
+ * nên mọi cuộc gọi phải cách cuộc trước gapMs — tới cùng lúc thì xếp hàng, không bao giờ song song.
  */
 export class TrGate {
   private readonly gapMs: number;

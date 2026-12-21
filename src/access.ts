@@ -1,17 +1,17 @@
 /**
- * Cloudflare Access 로그인 확인 (관리 페이지용)
- * Access 가 원본으로 넘겨 주는 Cf-Access-Jwt-Assertion 을 직접 검증한다.
- * 설정이 하나라도 비어 있으면 항상 거절한다 (닫힌 상태로 실패).
+ * Xác minh đăng nhập Cloudflare Access (cho trang quản trị).
+ * Tự kiểm Cf-Access-Jwt-Assertion mà Access chuyển tới origin.
+ * Thiếu bất kỳ cấu hình nào thì luôn từ chối (fail-closed).
  */
 
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 
 export interface AccessConfig {
-  /** 예: myteam.cloudflareaccess.com */
+  /** ví dụ: myteam.cloudflareaccess.com */
   teamDomain: string;
-  /** Access 애플리케이션의 AUD 태그 */
+  /** thẻ AUD của ứng dụng Access */
   aud: string;
-  /** 관리자 이메일 (Access 정책과 같은 목록) */
+  /** email quản trị (cùng danh sách với policy Access) */
   adminEmails: string[];
 }
 

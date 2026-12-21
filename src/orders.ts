@@ -1,26 +1,27 @@
 /**
- * 어느 증권사도 건너뛸 수 없는 주문 흐름. 주문 요청 여섯 가지(매수·매도·취소·정정·예약·예약 취소)가 모두 이 파일을 거친다:
- * 미리보기(confirm 없으면 보내지 않음), 10초 안 같은 주문 막기, 주문 기록, 한 번만 보내기(거절·알 수 없음 가르기).
- * 매수·매도(placeOrder): 증권사는 보내기와 체결 확인만 한다 (Ops.beginOrder 의 세션).
- * 취소·정정·예약·예약 취소(runPrepared): 증권사는 본문을 읽어 PreparedOrder 로 설명만 하고, 보낼지는 여기서 정한다.
+ * Luồng lệnh không broker nào bỏ qua được. Mọi yêu cầu lệnh (mua/bán/hủy/sửa) đều qua file này:
+ * xem trước (không confirm thì không gửi), chặn trùng lệnh trong 10 giây, nhật ký lệnh, gửi đúng một lần (phân biệt từ chối/không rõ).
+ * Mua/bán (placeOrder): broker chỉ gửi và xác nhận khớp (phiên của Ops.beginOrder).
+ * Hủy/sửa (runPrepared): broker đọc thân request rồi mô tả thành PreparedOrder, còn gửi hay không do đây quyết.
  */
 
 import type { OrderEntry, OrderLog } from './audit.ts';
 import { BrokerError, type Broker, type OpCtx } from './brokers/types.ts';
 import { ORDER_TYPE_INFO, type OrderInput } from './input.ts';
+import { orderSessionNote } from './analyze/session.ts';
 import type { BrokerId } from './store.ts';
 
-/** 주문 기능이 앱 하나에서 함께 쓰는 것 (createApp 이 만들고 이 파일만 쓴다. 증권사에는 주지 않는다) */
+/** Những gì các tính năng lệnh dùng chung trong một app (createApp tạo, chỉ file này dùng — không đưa cho broker) */
 export interface OrderTools {
   log: OrderLog;
   now: () => number;
-  /** 최근 보낸 매수·매도 → 보낸 시각 (같은 주문을 10초 안에 다시 보내지 않게) */
+  /** Lệnh mua/bán đã gửi gần đây → mốc gửi (không gửi lại lệnh giống hệt trong 10 giây) */
   recentOrders: Map<string, number>;
-  /** 종목코드 → 서버가 아는 종목명 (기록에 같이 적는다). 증권사에 묻지 않는다 */
+  /** Mã cổ phiếu → tên server biết (ghi kèm vào nhật ký). Không hỏi broker */
   nameOf?: (code: string) => string | undefined;
 }
 
-/** 기록에 적을 종목명 칸: 아는 이름이 있을 때만 */
+/** Ô tên mã ghi vào nhật ký: chỉ khi biết tên */
 function nameField(tools: OrderTools, code: string): { name?: string } {
   const name = tools.nameOf?.(code);
   return name ? { name } : {};
@@ -35,7 +36,7 @@ const DUPLICATE_WINDOW_MS = 10_000;
 const duplicateMessage = (n: string) => `Lệnh giống hệt (mã·khối lượng·loại·giá) vừa gửi trong 10 giây nên đã chặn. Chưa gửi gì tới ${n}. `
   + 'Kiểm tra lệnh trước đã vào chưa bằng order-status, orders, fills rồi hẵng hỏi user nếu thật sự muốn đặt thêm một lần nữa.';
 
-/** 같은 주문을 10초 안에 또 보내려 하면 true. 아니면 지금 보내는 것으로 적어 둔다 (결과와 상관없이) */
+/** true nếu lệnh giống hệt vừa gửi trong 10 giây. Không thì ghi nhận lệnh đang gửi (bất kể kết quả) */
 export function isDuplicate(tools: OrderTools, key: string): boolean {
   const now = tools.now();
   for (const [k, at] of tools.recentOrders) if (now - at >= DUPLICATE_WINDOW_MS) tools.recentOrders.delete(k);
@@ -44,7 +45,7 @@ export function isDuplicate(tools: OrderTools, key: string): boolean {
   return false;
 }
 
-/** 던져진 값의 글. 읽다가 던지거나(Object.create(null) 등) 글이 아니면 null */
+/** Chữ của giá trị bị ném. Đọc mà bị ném (Object.create(null)…) hoặc không phải chuỗi thì null */
 function textOf(e: unknown): string | null {
   try {
     const text = e instanceof Error ? e.message : String(e);
@@ -54,12 +55,12 @@ function textOf(e: unknown): string | null {
   }
 }
 
-/** 던져진 값 → 기록·답에 쓸 글. 글로 읽을 수 없으면 정해진 글 */
+/** Giá trị bị ném → chữ dùng cho nhật ký/trả lời. Không đọc được thì dùng chữ cố định */
 function errorText(e: unknown): string {
   return textOf(e) ?? 'lỗi không rõ';
 }
 
-/** 증권사가 거절한다고 답했으면 그 글, 아니면 null. refused 나 글을 읽을 수 없으면 거절로 보지 않는다 (접수 여부를 모른다) */
+/** Broker trả lời từ chối thì trả câu đó, không thì null. Không đọc được refused/chữ thì không coi là từ chối (không biết tiếp nhận chưa) */
 function refusalText(e: unknown): string | null {
   try {
     return e instanceof BrokerError && e.refused ? textOf(e) : null;
@@ -68,7 +69,7 @@ function refusalText(e: unknown): string | null {
   }
 }
 
-/** o 에서 keys 를 뺀 복사본 (증권사 값이 공통 코드가 정하는 칸을 덮어쓰지 못하게). 남은 칸의 순서는 그대로 */
+/** Bản sao của o bỏ keys (giá trị broker không ghi đè ô do code chung định). Thứ tự ô còn lại giữ nguyên */
 function without<T extends object, K extends string>(o: T, keys: readonly K[]): Omit<T, K> {
   const copy = { ...o } as Record<string, unknown>;
   for (const k of keys) delete copy[k];
@@ -76,15 +77,15 @@ function without<T extends object, K extends string>(o: T, keys: readonly K[]): 
 }
 
 /**
- * JSON 으로 썼다가 다시 읽은 사본. 기록·답은 이 사본만 쓴다 (다시 쓸 때 던지거나 다른 값이 나오지 않게: getter·toJSON 은 여기서 한 번만 돈다).
- * JSON 으로 쓸 수 없으면(BigInt, 던지는 getter 등) 던진다. undefined 는 그대로 둔다 (JSON 에서 빠지는 값)
+ * Bản sao qua vòng JSON ghi/đọc. Nhật ký/trả lời chỉ dùng bản sao này (để lần sau không bị ném hay ra giá trị khác: getter/toJSON chỉ chạy một lần ở đây).
+ * Không ghi JSON được (BigInt, getter ném…) thì ném. undefined giữ nguyên (giá trị rơi mất trong JSON)
  */
 function jsonCopy<T>(value: T): T {
   const text = JSON.stringify(value);
   return (text === undefined ? undefined : JSON.parse(text)) as T;
 }
 
-/** 보내기 전에: 어느 결과로 끝나도 기록·답에 쓸 값의 JSON 사본. 쓸 수 없으면 보내지도 기록하지도 않고 던진다 (500) */
+/** Trước khi gửi: bản sao JSON của giá trị sẽ dùng cho nhật ký/trả lời dù kết quả nào. Không sao chép được thì ném 500 — không gửi không ghi */
 function beforeSend<T>(values: T): T {
   try {
     return jsonCopy(values);
@@ -93,18 +94,18 @@ function beforeSend<T>(values: T): T {
   }
 }
 
-/** JSON 사본이 객체면 그 칸들, 아니면 빈 칸 (답에 펼칠 증권사 칸) */
+/** Bản sao JSON là object thì trả các ô của nó, không thì rỗng (ô broker trải ra trong trả lời) */
 function fieldsOf(copy: unknown): Record<string, unknown> {
   return copy !== null && typeof copy === 'object' && !Array.isArray(copy) ? (copy as Record<string, unknown>) : {};
 }
 
-// 아래 칸은 증권사 값의 JSON 사본을 만든 뒤에 뺀다 (먼저 빼면 남은 toJSON 이 뺀 칸을 되살리거나 답 전체를 바꾼다)
-/** 미리보기 답에서 증권사 칸이 쓰지 못하는 칸 (보낸 결과처럼 보이게 하지 못한다. 미리보기에는 주문번호가 없다) */
-const PREVIEW_OWN = ['preview', 'order', 'ok', 'outcome', 'error', 'fill', 'orderNo', 'notice', 'broker', 'brokerName'] as const;
-/** 접수 답에서 증권사 회신(Sent.reply)이 쓰지 못하는 칸 */
+// Các ô dưới bị rút ra SAU khi tạo bản sao JSON của giá trị broker (rút trước thì toJSON còn lại có thể hồi sinh ô đã rút hoặc đổi cả trả lời)
+/** Ô trong trả lời xem trước mà ô broker không được ghi (không được làm giống kết quả đã gửi. Xem trước không có số lệnh) */
+const PREVIEW_OWN = ['preview', 'order', 'ok', 'outcome', 'error', 'fill', 'orderNo', 'notice', 'sessionNote', 'broker', 'brokerName'] as const;
+/** Ô trong trả lời tiếp nhận mà hồi đáp broker (Sent.reply) không được ghi */
 const REPLY_OWN = ['ok', 'outcome', 'message', 'order', 'preview', 'error', 'fill', 'notice', 'broker', 'brokerName'] as const;
 
-/** 주문 미리보기·결과(접수·거절·알 수 없음)의 맨 끝 두 칸. 공통 코드가 port 에서 정한다 (증권사 칸은 덮어쓰지 못한다) */
+/** Hai ô cuối của xem trước/kết quả lệnh (tiếp nhận/từ chối/không rõ). Code chung định qua port (ô broker không ghi đè) */
 const brokerOf = (port: Broker<any>) => ({ broker: port.id, brokerName: port.name });
 
 const PREVIEW_MSG = 'Chưa đặt lệnh. Hỏi user xác nhận nội dung này, rồi gửi lại y nguyên kèm "confirm": true là lệnh được tiếp nhận.';
@@ -174,15 +175,15 @@ export async function sendOnce<T, S>(
 }
 
 /**
- * 보내기 직전에 부르는 확인 (라우트가 준다): 이 요청의 사용자가 그 사이 정지되거나 증권사·접속 토큰이 바뀌었으면
- * 새 요청이 받을 답(AuthError)으로 던진다. 던지면 아무것도 보내지 않고 기록도 하지 않는다. 바뀌지 않았으면 아무것도 하지 않는다
+ * Kiểm tra gọi ngay trước khi gửi (route đưa vào): nếu user request này bị đình chỉ hoặc access token đổi trong lúc chờ
+ * thì ném bằng trả lời request mới sẽ nhận (AuthError). Ném thì không gửi gì không ghi gì. Không đổi thì không làm gì
  */
 export type UnchangedCheck = () => void;
 
 /**
- * 매수·매도. 라우트가 opOf 로 port 에 beginOrder 가 있는지 먼저 봤다.
- * arrivedAt: 이 요청이 서버에 도착한 시각 (Date.now 기준). 체결 기다림은 여기서부터 잰다 (묶기가 걸린 시간만큼 짧아진다)
- * unchanged: 증권사 준비(beginOrder)를 기다린 뒤, 보내기 직전에 부른다 (같은 주문 표에는 기다리기 전에 이미 적혀 있다)
+ * Mua/bán. Route đã kiểm opOf xem port có beginOrder chưa.
+ * arrivedAt: mốc request tới server (theo Date.now). Chờ khớp đếm từ đây (thời gian ghim key làm ngắn lại)
+ * unchanged: sau khi chờ broker chuẩn bị (beginOrder), gọi ngay trước khi gửi (bảng trùng lệnh đã ghi từ trước khi chờ)
  */
 export async function placeOrder<C>(
   port: Broker<C>, ctx: OpCtx<C>, side: 'buy' | 'sell', order: OrderInput, tools: OrderTools, unchanged: UnchangedCheck, arrivedAt = Date.now(),
@@ -192,6 +193,7 @@ export async function placeOrder<C>(
     ...(order.currency ? { currency: order.currency } : {}),
   };
   if (!order.confirm) {
+    const sessionNote = orderSessionNote();
     return {
       status: 200 as const,
       body: {
@@ -199,6 +201,7 @@ export async function placeOrder<C>(
         order: summary,
         typeName: ORDER_TYPE_INFO[order.type].name,
         message: previewMessage(port),
+        sessionNote,
         ...brokerOf(port),
       },
     };
@@ -224,19 +227,19 @@ export async function placeOrder<C>(
     return { status: 409 as const, body: { ok: false, error: duplicateMessage(port.shortName), order: summary } };
   }
 
-  // 증권사 쪽 준비(실시간 체결 등록 등)는 보내기 전에
+   // Chuẩn bị phía broker xong trước khi gửi
   const session = await port.ops.beginOrder!(ctx, side, order);
   try {
-    // 기다린 뒤: 그 사이 사용자가 정지되거나 증권사·접속 토큰이 바뀌었으면 보내지 않고 던진다 (세션은 아래 finally 가 닫는다)
+    // Sau khi chờ: user bị đình chỉ hoặc access token đổi trong lúc đó thì ném — không gửi (phiên do finally dưới đóng)
     unchanged();
-    // 여기서 한 번만 보낸다 (세션의 메서드로). 아래 어느 길로도 다시 보내지 않는다
+    // Chỉ gửi một lần ở đây (qua method của phiên). Không đường nào dưới đây gửi lại
     const sent = await sendOnce(
       () => session.send(),
       (r) => ({ log: { orderNo: r.orderNo }, reply: { orderNo: r.orderNo }, message: r.message }),
       checked.base, checked.summary, tools.log, checked.unknownMessage,
     );
     if (sent.status !== 200) return { status: sent.status, body: { ...sent.body, ...brokerOf(port) } };
-    // 접수 기록을 남긴 뒤에 확인한다. 확인이 던지거나 JSON 으로 답할 수 없는 값을 줘도 주문은 접수됐으니 답은 그대로 접수
+    // Kiểm tra SAU khi đã ghi nhật ký tiếp nhận. Kiểm tra có ném hoặc trả giá trị không JSON được thì lệnh vẫn đã tiếp nhận — trả lời vẫn là tiếp nhận
     let fill: unknown;
     try {
       const orderNo = (sent.body as Record<string, unknown>).orderNo;
@@ -246,49 +249,49 @@ export async function placeOrder<C>(
     }
     return { status: sent.status, body: { ...sent.body, fill, ...brokerOf(port) } };
   } finally {
-    // 닫기가 던져도, 거절되는 promise 를 돌려줘도(async close) 답은 바꾸지 않고 처리되지 않은 거절로 남기지 않는다
+    // Đóng có ném hay trả promise rejected (async close) thì trả lời không đổi, cũng không để rejection bỏ ngỏ
     try {
       const closed = session.close() as unknown as PromiseLike<unknown> | null | undefined;
       if (typeof closed?.then === 'function') closed.then(undefined, () => {});
     } catch {
-      // 무시
+      // Bỏ qua
     }
   }
 }
 
 /**
- * 증권사가 읽은 주문 요청 하나 (취소·정정·예약·예약 취소). 만들기만으로는 아무것도 보내지 않는다.
- * confirm 은 여기 없다: 보낼지는 라우트가 본문에서 직접 읽은 confirm 으로 runPrepared 가 정한다
+ * Một yêu cầu lệnh broker đã đọc (hủy/sửa). Tạo xong chưa gửi gì.
+ * confirm không nằm ở đây: gửi hay không do runPrepared quyết theo confirm route đọc trực tiếp từ thân request
  */
 export interface PreparedOrder<S extends object = object, R extends object = object> {
-  /** 모든 답의 order 칸 */
+  /** Ô order của mọi trả lời */
   summary: S;
   /**
-   * 미리보기 답에서 order 뒤에 오는 칸들 (증권사가 정한 순서 그대로). 조회만 한다.
-   * preview·order 와 보낸 결과의 칸(ok·outcome·error·fill·orderNo)은 쓰지 못한다
+   * Các ô sau order trong trả lời xem trước (đúng thứ tự broker định). Chỉ đọc.
+   * Không được ghi các ô preview/order và ô kết quả đã gửi (ok/outcome/error/fill/orderNo)
    */
   preview: () => Record<string, unknown> | Promise<Record<string, unknown>>;
-  /** 10초 안 같은 주문 막기: key 는 사용자·증권사를 뺀 값, message 는 409 의 error. 막지 않으면 null (증권사가 꼭 정한다) */
+  /** Chặn trùng lệnh 10 giây: key là giá trị bỏ user/broker, message là error của 409. Không chặn thì null (broker bắt buộc định) */
   duplicate: { key: string; message: string } | null;
-  /** 증권사가 정하는 기록 칸. 키 순서가 기록 줄의 순서다 */
+  /** Ô nhật ký broker định. Thứ tự key là thứ tự cột trong dòng nhật ký */
   log: Pick<OrderEntry, 'side' | 'code' | 'qty' | 'type' | 'price'> & Partial<Pick<OrderEntry, 'originalOrderNo'>>;
   unknownMessage: string;
-  /** 공통 코드가 요청의 confirm 이 true 이고 같은 주문이 아닐 때만, 한 번만 이 객체의 메서드로 부른다 (this 는 이 PreparedOrder) */
+  /** Code chung chỉ gọi method của object này đúng một lần khi confirm của request đúng là true và không trùng lệnh (this là PreparedOrder này) */
   send: () => Promise<Sent<R>>;
 }
 
 /**
- * 취소·정정·예약·예약 취소. 라우트가 opOf 로 기능을 꺼내 증권사가 PreparedOrder 를 만들었다 (본문 오류는 그때 400).
- * confirm: 라우트가 요청 본문에서 직접 읽은 값 (증권사가 정하지 않는다).
- * confirm 이 정확히 true 가 아니면 미리보기. 기록·답에 쓸 값을 쓸 수 없으면 500 (보내지 않는다), 같은 주문이면 409,
- * 아니면 기록하며 send 를 한 번만 부른다. unchanged: 같은 주문 확인 바로 앞에서 부른다 (라우트가 증권사 기능을 기다리는 사이 바뀐 사용자를 막는다)
+ * Hủy/sửa. Route lấy op qua opOf và broker đã tạo PreparedOrder (lỗi thân request là 400 lúc đó).
+ * confirm: giá trị route đọc trực tiếp từ thân request (broker không định).
+ * confirm không đúng true thì xem trước. Không sao chép được giá trị cho nhật ký/trả lời thì 500 (không gửi), trùng lệnh thì 409,
+ * không thì vừa ghi vừa gọi send đúng một lần. unchanged: gọi ngay trước kiểm trùng lệnh (chặn user bị đổi trong lúc route chờ op broker)
  */
 export async function runPrepared<C>(port: Broker<C>, ctx: OpCtx<C>, p: PreparedOrder, confirm: boolean, tools: OrderTools, unchanged: UnchangedCheck):
   Promise<{ status: 200 | 409 | 422 | 500; body: Record<string, unknown> }> {
   if (confirm !== true) {
-    return { status: 200, body: { preview: true, order: p.summary, ...without(fieldsOf(jsonCopy(await p.preview())), PREVIEW_OWN), ...brokerOf(port) } };
+    return { status: 200, body: { preview: true, order: p.summary, ...without(fieldsOf(jsonCopy(await p.preview())), PREVIEW_OWN), sessionNote: orderSessionNote(), ...brokerOf(port) } };
   }
-  // 증권사가 정하는 기록 칸만 이 순서로 옮긴다 (사용자·증권사·결과 칸은 덮어쓰지 못한다)
+   // Chỉ chuyển các ô nhật ký broker định theo thứ tự này (không ghi đè ô user/broker/kết quả)
   const { side, code, qty, type, price, originalOrderNo } = p.log;
   const base: LogBase = {
     at: new Date().toISOString(),
@@ -306,14 +309,14 @@ export async function runPrepared<C>(port: Broker<C>, ctx: OpCtx<C>, p: Prepared
     ...(originalOrderNo === undefined ? {} : { originalOrderNo }),
   };
   const checked = beforeSend({ base, summary: p.summary, unknownMessage: p.unknownMessage });
-  // 그 사이 사용자가 정지되거나 증권사·접속 토큰이 바뀌었으면 보내지 않고 던진다.
-  // 같은 주문 확인보다 먼저: 막힌 주문은 같은 주문 표에 남지 않고, 바뀐 사용자는 409 가 아니라 새 요청의 답을 받는다
+   // User bị đình chỉ hoặc access token đổi trong lúc chờ thì ném — không gửi.
+   // Trước cả kiểm trùng lệnh: lệnh bị chặn không nằm trong bảng trùng, user bị đổi nhận trả lời của request mới chứ không phải 409
   unchanged();
   const duplicate = p.duplicate;
   if (duplicate && isDuplicate(tools, [port.id, ctx.user.id, duplicate.key].join('|'))) {
     return { status: 409, body: { ok: false, error: duplicate.message, order: checked.summary } };
   }
-  // 여기서 한 번만 보낸다 (PreparedOrder 의 메서드로). 거절·알 수 없음이어도 다시 보내지 않는다
+   // Chỉ gửi một lần ở đây (method của PreparedOrder). Từ chối/không rõ cũng không gửi lại
   const sent = await sendOnce(() => p.send(), (r) => r, checked.base, checked.summary, tools.log, checked.unknownMessage);
   return { status: sent.status, body: { ...sent.body, ...brokerOf(port) } };
 }

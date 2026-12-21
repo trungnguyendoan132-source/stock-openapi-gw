@@ -79,7 +79,7 @@ test('turnstile request shape', async () => {
   assert.equal(await turnstileVerifier('s', reply({ success: true }, 500))('t', 'ip'), false);
   assert.equal(await turnstileVerifier('s', reply({}))('t', 'ip'), false);
   assert.equal(await turnstileVerifier('s', (async () => { throw new Error('down'); }) as typeof fetch)('t', 'ip'), false);
-  // 빈 토큰은 요청도 보내지 않는다
+  // token rỗng thì không gửi request nào
   const n = calls.length;
   assert.equal(await turnstileVerifier('s', reply({ success: true }))('', 'ip'), false);
   assert.equal(calls.length, n);
@@ -95,11 +95,11 @@ test('hasMailDomain false on NXDOMAIN', async () => {
     });
   assert.equal(await dns({})('nope.example.invalid'), false);
   assert.equal(await dns({ mx: async () => [{ exchange: 'mx.example.com' }] })('example.com'), true);
-  // MX 가 없으면 A, 그다음 AAAA
+  // không có MX thì A, rồi AAAA
   assert.equal(await dns({ mx: async () => [], a: async () => ['192.0.2.1'] })('example.com'), true);
   assert.equal(await dns({ aaaa: async () => ['2001:db8::1'] })('example.com'), true);
   assert.equal(await dns({ mx: async () => [], a: async () => [], aaaa: async () => [] })('example.com'), false);
-  // Null MX (RFC 7505) 는 메일을 받지 않는다
+  // Null MX (RFC 7505) không nhận mail
   assert.equal(await dns({ mx: async () => [{ exchange: '' }], a: async () => ['192.0.2.1'] })('example.com'), false);
   assert.equal(await dns({ mx: async () => [{ exchange: '.' }], a: async () => ['192.0.2.1'] })('example.com'), false);
 });

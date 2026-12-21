@@ -18,19 +18,19 @@ function tempFile(): string {
 
 const NOW = Date.parse('2026-12-10T00:00:00Z');
 
-/** 지금 빌드가 저장하는 사용자 필드 (정렬) */
+/** Trường user bản build hiện tại lưu (sắp xếp) */
 const USER_KEYS = ['broker', 'consent', 'createdAt', 'email', 'id', 'keyPin', 'lastUsedAt', 'mode', 'name', 'permissions', 'status', 'tokenHash'];
 
-/** 2026-12-10 배포본의 users.json 모양 (email·consent·links 등이 아직 없음) */
+/** Hình thức users.json của bản 2026-12-10 (chưa có email/consent/links…) */
 function oldShape() {
   return {
     users: [
       {
-        id: 'u-pinned', name: '핀 사용자', mode: 'real', permissions: ['info', 'buy'], status: 'active',
+        id: 'u-pinned', name: 'User ghim key', mode: 'real', permissions: ['info', 'buy'], status: 'active',
         tokenHash: sha256('kgw_token_one'), keyPin: 'pin-one', createdAt: '2026-11-01T00:00:00.000Z', lastUsedAt: null,
       },
       {
-        id: 'u-free', name: '핀 없음', mode: 'mock', permissions: ['info'], status: 'suspended',
+        id: 'u-free', name: 'Không ghim', mode: 'mock', permissions: ['info'], status: 'suspended',
         tokenHash: sha256('kgw_token_two'), keyPin: null, createdAt: '2026-11-02T00:00:00.000Z', lastUsedAt: '2026-12-01T00:00:00.000Z',
       },
     ],
@@ -98,7 +98,7 @@ test('a file from the undeployed public-apply build loads: removed fields are dr
   const file = tempFile();
   const shape = oldShape();
   const consent = { version: '2026-12-11', at: '2026-12-11T00:00:00.000Z' };
-  // 그 빌드가 쓰던 필드 이름 그대로 (지금 빌드는 읽을 때 버린다)
+  // đúng tên trường build đó dùng (build hiện tại bỏ qua khi đọc)
   Object.assign(shape.users[0], {
     status: 'conflict', tokenHash: null, keyPin: null, email: 'k@example.com', consent,
     legacy: false, accountPins: ['h1'], dupSuspect: false, conflictKeys: ['pin-one'], frozenTokenHash: sha256('kgw_token_one'),
@@ -126,7 +126,7 @@ test('a 2026-12-10 users.json loads, and its users are refused for missing conse
   const dir = mkdtempSync(join(tmpdir(), 'kb-store-mig-'));
   const file = join(dir, 'users.json');
   const shape = oldShape();
-  Object.assign(shape.users[0], { keyPin: keyFingerprint('KEY-ONE') }); // 그때 묶인 키로 온다 (다른 키면 키가 다르다는 403)
+  Object.assign(shape.users[0], { keyPin: keyFingerprint('KEY-ONE') }); // ghim theo key lúc đó (key khác thì 403 key khác)
   writeFileSync(file, JSON.stringify(shape));
   const store = new Store(file, () => NOW);
   const fake = new FakeDnse();
@@ -146,7 +146,7 @@ test('a link of a kind this build no longer has is dropped on load, and its toke
   const dir = mkdtempSync(join(tmpdir(), 'kb-store-mig-'));
   const file = join(dir, 'users.json');
   const link = (raw: string, kind: string) => ({ hash: sha256(raw), kind, subject: { userId: 'u-pinned' }, expiresAt: NOW + 3_600_000, usedAt: null });
-  // 배포되지 않은 공개 신청 빌드가 만들던 링크 종류 그대로
+  // đúng loại link bản đăng ký công khai chưa deploy tạo
   writeFileSync(file, JSON.stringify({
     ...oldShape(), invites: [], applications: [], meta: { applyOpen: false },
     links: [link('old-kind-token', 'rekey'), link('consent-token', 'consent')],
@@ -186,12 +186,12 @@ test('users.json viết trước khi có trường broker đọc mọi user/đơ
   const file = tempFile();
   const consent = { version: '2026-12-11', at: '2026-12-11T00:00:00.000Z' };
   const user = {
-    id: 'u-now', name: '지금 모양', mode: 'mock', permissions: ['info', 'balance'], status: 'active',
+    id: 'u-now', name: 'Hình thức hiện tại', mode: 'mock', permissions: ['info', 'balance'], status: 'active',
     tokenHash: sha256('kgw_token_now'), keyPin: 'pin-now', createdAt: '2026-12-11T00:00:00.000Z', lastUsedAt: null,
     email: 'now@example.com', consent,
   };
   const application = {
-    id: 'a-now', email: 'wait@example.com', name: '대기', mode: 'real', permissions: ['info'], reason: '연습',
+    id: 'a-now', email: 'wait@example.com', name: 'Đang chờ', mode: 'real', permissions: ['info'], reason: 'Thử',
     consent, state: 'pending', createdAt: '2026-12-11T00:00:00.000Z', confirmedAt: '2026-12-11T01:00:00.000Z',
   };
   writeFileSync(file, JSON.stringify({ users: [user], applications: [application], links: [], invites: [], meta: { applyOpen: true } }));
@@ -219,7 +219,7 @@ test('mọi giá trị broker cũ (kiwoom/toss/không biết) đều đọc thà
     createdAt: '2026-12-11T00:00:00.000Z', lastUsedAt: null, email: null, consent, broker,
   });
   const application = (id: string, broker: unknown) => ({
-    id, email: `${id}@example.com`, name: id, mode: 'mock', permissions: ['info'], reason: '연습', consent,
+    id, email: `${id}@example.com`, name: id, mode: 'mock', permissions: ['info'], reason: 'Thử', consent,
     state: 'pending', createdAt: '2026-12-11T00:00:00.000Z', confirmedAt: '2026-12-11T01:00:00.000Z', broker,
   });
   writeFileSync(file, JSON.stringify({

@@ -7,12 +7,12 @@ import { createHash } from 'node:crypto';
 import { cloudflareSender, Mailer, type MailMessage, type SendFn } from '../src/mailer.ts';
 
 const BUDGET = { confirm: 50, recover: 20, admin: 30, monthly: 2700 };
-/** KST 로 2026-12-11 12:00:00 */
+/** 2026-12-11 12:00:00 giờ VN */
 const T0 = Date.UTC(2026, 11, 11, 3, 0, 0);
 const MIN = 60_000;
 const DAY = 24 * 3600_000;
 
-const msg = (to: string): MailMessage => ({ to, subject: '제목', text: '본문', html: '<p>본문</p>' });
+const msg = (to: string): MailMessage => ({ to, subject: 'Tiêu đề', text: 'Nội dung', html: '<p>Nội dung</p>' });
 
 function setup(opts: { budget?: Partial<typeof BUDGET>; send?: SendFn; file?: string } = {}) {
   const file = opts.file ?? join(mkdtempSync(join(tmpdir(), 'kb-mail-')), 'mail.json');
@@ -40,11 +40,11 @@ test('request shape matches the Cloudflare REST API', async () => {
   assert.equal(headers.get('content-type'), 'application/json');
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
     to: 'a@example.com',
-    from: { address: 'no-reply@example.com', name: '키움 중계 서버' },
+    from: { address: 'no-reply@example.com', name: 'server trung gian chứng khoán' },
     reply_to: 'op@example.com',
-    subject: '제목',
-    text: '본문',
-    html: '<p>본문</p>',
+    subject: 'Tiêu đề',
+    text: 'Nội dung',
+    html: '<p>Nội dung</p>',
   });
 });
 
@@ -75,7 +75,7 @@ test('confirm budget 50 per day then budget', async () => {
   assert.equal(mailer.allow('confirm', 'u50@example.com'), 'budget');
   assert.equal(await mailer.send('confirm', msg('u50@example.com')), 'budget');
   assert.equal(mailer.stats().sent.confirm, 50);
-  // 다음 KST 날
+  // ngày hôm sau (giờ VN)
   clock.t += DAY;
   assert.equal(mailer.allow('confirm', 'u50@example.com'), 'ok');
 });
@@ -102,7 +102,7 @@ test('a send that keeps a reserve stops while that many are left today, exactly,
   const gate = new Promise<void>((resolve) => { release = resolve; });
   const sent: MailMessage[] = [];
   const { mailer } = setup({ send: async (m) => { sent.push(m); await gate; return { ok: true, status: 200 }; } });
-  // 운영자 발송 30통 중 마지막 10통은 남긴다: 한꺼번에 25통을 보내도 20통만 나간다
+  // 30 bức operator gửi thì 10 bức cuối giữ lại: gửi dồn 25 bức cũng chỉ 20 bức đi
   const outcomes = Promise.all(Array.from({ length: 25 }, (_, i) => mailer.send('admin', msg(`r${i}@example.com`), 10)));
   release();
   const counts = new Map<string, number>();
@@ -120,7 +120,7 @@ test('same address: second confirm within 10 minutes is throttled', async () => 
   clock.t += 9 * MIN;
   assert.equal(mailer.allow('confirm', 'a@example.com'), 'throttled');
   assert.equal(await mailer.send('confirm', msg('a@example.com')), 'throttled');
-  // recover 도 같은 주소 제한을 함께 쓴다
+  // recover cũng dùng chung giới hạn địa chỉ
   assert.equal(mailer.allow('recover', 'a@example.com'), 'throttled');
   assert.equal(mailer.allow('confirm', 'A@Example.com'), 'throttled');
   clock.t += 2 * MIN;
@@ -136,7 +136,7 @@ test('fourth in a day is throttled', async () => {
   }
   assert.equal(await mailer.send('confirm', msg('a@example.com')), 'throttled');
   assert.equal(mailer.allow('recover', 'a@example.com'), 'throttled');
-  // 다음 날에는 다시 가능
+  // sang ngày hôm sau thì gửi lại được
   clock.t += DAY;
   assert.equal(mailer.allow('confirm', 'a@example.com'), 'ok');
 });
@@ -156,7 +156,7 @@ test('monthly cap leaves only admin', async () => {
   assert.equal(await mailer.send('confirm', msg('d@example.com')), 'budget');
   assert.equal(await mailer.send('recover', msg('e@example.com')), 'budget');
   assert.equal(await mailer.send('admin', msg('f@example.com')), 'sent');
-  // 다음 달에는 풀린다
+  // sang tháng sau thì mở
   clock.t = Date.UTC(2027, 0, 1, 3, 0, 0);
   assert.equal(mailer.stats().month, '2027-01');
   assert.equal(mailer.stats().monthTotal, 0);
@@ -200,7 +200,7 @@ test('failures are not counted and not retried', async () => {
   assert.equal(calls, 1);
   assert.equal(mailer.stats().sent.confirm, 0);
   assert.equal(mailer.stats().blockedUntil, null);
-  // 실패는 주소 제한에도 안 들어간다: 바로 다시 요청 가능
+  // thất bại không tính vào giới hạn địa chỉ: request lại ngay được
   assert.equal(mailer.allow('confirm', 'a@example.com'), 'ok');
   res = new Error('network down');
   assert.equal(await mailer.send('confirm', msg('a@example.com')), 'failed');
@@ -237,7 +237,7 @@ test('a failed send restores the counters and the address entry', async () => {
   assert.equal(mailer.allow('confirm', 'a@example.com'), 'ok');
   ok = true;
   assert.equal(await mailer.send('confirm', msg('a@example.com')), 'sent');
-  // 이미 한 번 보낸 주소로의 실패는 이전 기록(마지막 시각·횟수)으로 정확히 되돌린다
+  // thất bại tới địa chỉ đã gửi một lần thì hoàn lại chính xác theo bản ghi trước (mốc cuối/số lần)
   clock.t += 11 * MIN;
   ok = false;
   assert.equal(await mailer.send('confirm', msg('a@example.com')), 'failed');
@@ -266,7 +266,7 @@ test('a 429 block survives a restart', async () => {
 test('a corrupt counter file starts fresh', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kb-mail-'));
   const file = join(dir, 'mail.json');
-  // 깨진 파일
+  // file hỏng
   writeFileSync(file, '{not json');
   const { mailer } = setup({ file });
   assert.equal(mailer.stats().monthTotal, 0);

@@ -12,7 +12,7 @@ export const PUBLIC_BODY_LIMIT = 8 * 1024;
 /** 6 thì 4 cụm 16-bit đầu (/64), 4 thì nguyên vẹn. Bỏ khoảng trắng đầu cuối và zone id */
 function ipv6Prefix64(ip: string): string {
   let addr = ip.split('%')[0];
-  // 끝이 점 표기(IPv4)면 16비트 묶음 둘로 바꾼다
+  // đuôi dạng chấm (IPv4) thì đổi thành hai khối 16-bit
   const dotted = addr.match(/^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (dotted) {
     const [, head, a, b, c, d] = dotted;
@@ -124,7 +124,7 @@ export function makeHasMailDomain(resolver: Resolver): HasMailDomain {
       const mx = await resolver.resolveMx(d);
       if (mx.length > 0) return mx.some((r) => r.exchange !== '' && r.exchange !== '.');
     } catch {
-      // MX 없음·오류: A/AAAA 로 넘어간다
+      // không có MX hoặc lỗi: chuyển sang A/AAAA
     }
     return (await ok(() => resolver.resolve4(d))) || (await ok(() => resolver.resolve6(d)));
   };

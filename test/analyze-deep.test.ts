@@ -1,0 +1,315 @@
+/**
+ * Nâng cấp chuyên sâu của lớp decision-support: mô hình nến Nhật, thống kê lịch sử tín hiệu
+ * (backtest-lite), ngữ cảnh phiên VN, toán size vị thế, bước giá theo sàn, xu hướng tuần.
+ * Hợp đồng then chốt: xác định tuyệt đối (cùng input cùng output), không bịa khi thiếu dữ liệu,
+ * mọi con số đều có lời tiếng Việt đi kèm.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { detectPatterns } from '../src/analyze/patterns.ts';
+import { signalHistory } from '../src/analyze/backtest.ts';
+import { sessionContext, orderSessionNote } from '../src/analyze/session.ts';
+import { positionSize, SizeInputError } from '../src/analyze/sizing.ts';
+import { resampleWeekly, analyzeStock, scanPortfolio } from '../src/analyze/index.ts';
+import { tickStep, tickViolation } from '../src/brokers/dnse/orders.ts';
+import { scoreStock } from '../src/analyze/signals.ts';
+import type { Bar } from '../src/analyze/indicators.ts';
+
+// ── Mô hình nến ──────────────────────────────────────
+
+const bar = (open: number, high: number, low: number, close: number, volume = 1000): Bar => ({ open, high, low, close, volume });
+
+/** 14 nến nền trung tính để có chuẩn thân trung bình */
+const base = (): Bar[] => Array.from({ length: 14 }, () => bar(100, 102, 98, 101));
+
+test('doji: thân nhỏ hơn 10% biên', () => {
+  const bars = [...base(), bar(100, 105, 95, 100.2)];
+  const keys = detectPatterns(bars).map((p) => p.key);
+  assert.ok(keys.includes('doji'), keys.join(','));
+});
+
+test('hammer: râu dưới dài gấp 2+ thân, râu trên gần không', () => {
+  const bars = [...base(), bar(102, 103, 94, 101)];
+  const ps = detectPatterns(bars);
+  const h = ps.find((p) => p.key === 'hammer');
+  assert.ok(h, ps.map((p) => p.key).join(','));
+  assert.equal(h!.bias, 'bullish');
+  assert.ok(h!.detail.includes('hấp thụ'), h!.detail);
+});
+
+test('shooting star: râu trên dài, thiên giảm', () => {
+  const bars = [...base(), bar(100, 110, 99, 101)];
+  const ps = detectPatterns(bars);
+  const s = ps.find((p) => p.key === 'shooting-star');
+  assert.ok(s, ps.map((p) => p.key).join(','));
+  assert.equal(s!.bias, 'bearish');
+});
+
+test('bullish engulfing: nến tăng bọc trọn thân nến giảm trước', () => {
+  const bars = [...base(), bar(103, 104, 98, 99), bar(98, 105, 97, 104)];
+  const ps = detectPatterns(bars);
+  assert.ok(ps.some((p) => p.key === 'bullish-engulfing'), ps.map((p) => p.key).join(','));
+});
+
+test('bearish engulfing: nến giảm bọc trọn thân nến tăng trước', () => {
+  const bars = [...base(), bar(98, 104, 97, 103), bar(104, 105, 96, 98)];
+  const ps = detectPatterns(bars);
+  assert.ok(ps.some((p) => p.key === 'bearish-engulfing'), ps.map((p) => p.key).join(','));
+});
+
+test('morning star: giảm lớn → nhỏ lưỡng lự → tăng qua nửa thân đầu', () => {
+  const bars = [...base(), bar(105, 106, 96, 97), bar(97, 98, 95, 97.3), bar(97.5, 106, 97, 104)];
+  const ps = detectPatterns(bars);
+  assert.ok(ps.some((p) => p.key === 'morning-star'), ps.map((p) => p.key).join(','));
+});
+
+test('không đủ 15 nến thì không nhận diện gì — không bịa', () => {
+  assert.deepEqual(detectPatterns([bar(100, 105, 95, 100.2)]), []);
+});
+
+test('nến biên 0 (cấm trần cứng) thì không mô hình nào', () => {
+  const bars = [...base(), bar(100, 100, 100, 100)];
+  assert.deepEqual(detectPatterns(bars), []);
+});
+
+// ── Thống kê lịch sử tín hiệu ───────────────────────
+
+/** Chuỗi sóng đủ dài để replay: sin + nhiễu xác định */
+function waveSeries(n: number, basePrice = 25000): Bar[] {
+  const out: Bar[] = [];
+  for (let i = 0; i < n; i++) {
+    const wave = Math.sin(i / 9) * 0.08 + Math.sin(i / 23) * 0.05;
+    const price = basePrice * (1 + wave + i * 0.0002);
+    out.push(bar(price * 0.995, price * 1.01, price * 0.99, price, 1_000_000 + (i % 7) * 100_000));
+  }
+  return out;
+}
+
+test('signalHistory: replay trên chuỗi dài, đếm occurrences và lợi suất khớp toán tay', () => {
+  const bars = waveSeries(250);
+  const current = scoreStock({ bars })!;
+  const h = signalHistory(bars, current.signal.score, current.signal.label);
+  assert.ok(h, 'chuỗi 250 nến phải đủ replay');
+  assert.equal(h!.label, current.signal.label);
+  assert.equal(h!.horizons.length, 3);
+  assert.deepEqual(h!.horizons.map((x) => x.sessions), [5, 10, 20]);
+  if (h!.occurrences > 0) {
+    const h5 = h!.horizons[0];
+    assert.ok(h5.winRate !== null && h5.winRate >= 0 && h5.winRate <= 100, `winRate ${h5.winRate}`);
+    assert.ok(h5.worstReturn !== null && h5.bestReturn !== null && h5.worstReturn <= h5.bestReturn);
+    assert.ok(h5.medianReturn !== null);
+  }
+  assert.ok(h!.notes.some((n) => n.includes('replay')), 'notes phải nói replay thiếu trần/sàn/ngoại');
+  assert.ok(h!.disclaimer.includes('không phải xác suất tương lai'));
+});
+
+test('signalHistory: chuỗi ngắn thì null chứ không bịa mẫu', () => {
+  assert.equal(signalHistory(waveSeries(30), 0, 'trung tính'), null);
+  assert.equal(signalHistory(waveSeries(44), 0, 'trung tính'), null, 'dưới 20+20+5 nến thì thiếu đuôi đo');
+});
+
+test('signalHistory: trạng thái chưa từng có thì occurrences 0 và notes nói rõ', () => {
+  // Chuỗi tăng tuyến tính ổn định: mọi điểm replay đều xu hướng tăng — 'tiêu cực' không thể xuất hiện
+  const up = Array.from({ length: 250 }, (_, i) => bar(100 + i, 101 + i, 99.5 + i, 100.5 + i, 1_000_000));
+  const h = signalHistory(up, 0, 'tiêu cực');
+  assert.ok(h);
+  assert.equal(h!.occurrences, 0, 'chuỗi chỉ tăng không thể có trạng thái tiêu cực trong replay');
+  assert.ok(h!.notes[0].includes('chưa từng xuất hiện'), h!.notes[0]);
+});
+
+test('xác định tuyệt đối: cùng chuỗi chạy hai lần cho cùng kết quả', () => {
+  const bars = waveSeries(200);
+  const a = signalHistory(bars, 10, 'khả quan');
+  const b = signalHistory(bars, 10, 'khả quan');
+  assert.deepEqual(a, b);
+});
+
+// ── Ngữ cảnh phiên ──────────────────────────────────
+
+/** Giờ VN cụ thể → Date UTC tương ứng (VN = UTC+7) */
+const vnTime = (isoDate: string, hh: number, mm: number) => new Date(Date.UTC(2026, 0, 5, hh - 7, mm)); // mặc định thứ hai 05/01/2026
+const MONDAY = '2026-01-05';
+
+test('session: ATO 9:00-9:15, liên tục, nghỉ trưa, ATC, sau giờ, cuối tuần', () => {
+  assert.equal(sessionContext(vnTime(MONDAY, 8, 30)).phase, 'trước giờ mở cửa');
+  assert.equal(sessionContext(vnTime(MONDAY, 9, 5)).phase, 'ATO');
+  assert.equal(sessionContext(vnTime(MONDAY, 9, 14)).phase, 'ATO');
+  assert.equal(sessionContext(vnTime(MONDAY, 9, 15)).phase, 'liên tục sáng');
+  assert.equal(sessionContext(vnTime(MONDAY, 11, 29)).phase, 'liên tục sáng');
+  assert.equal(sessionContext(vnTime(MONDAY, 11, 30)).phase, 'nghỉ trưa');
+  assert.equal(sessionContext(vnTime(MONDAY, 12, 59)).phase, 'nghỉ trưa');
+  assert.equal(sessionContext(vnTime(MONDAY, 13, 0)).phase, 'liên tục chiều');
+  assert.equal(sessionContext(vnTime(MONDAY, 14, 29)).phase, 'liên tục chiều');
+  assert.equal(sessionContext(vnTime(MONDAY, 14, 30)).phase, 'ATC');
+  assert.equal(sessionContext(vnTime(MONDAY, 14, 44)).phase, 'ATC');
+  assert.equal(sessionContext(vnTime(MONDAY, 14, 45)).phase, 'sau giờ');
+  assert.equal(sessionContext(vnTime(MONDAY, 20, 0)).phase, 'sau giờ');
+});
+
+test('session: cuối tuần không giao dịch, khung liên tục mới isContinuous', () => {
+  const sat = new Date(Date.UTC(2026, 0, 3, 3, 0)); // thứ bảy 10:00 VN
+  const s = sessionContext(sat);
+  assert.equal(s.phase, 'cuối tuần');
+  assert.equal(s.isMatchingHours, false);
+  assert.ok(s.note!.includes('cuối tuần'));
+  assert.equal(sessionContext(vnTime(MONDAY, 10, 0)).isContinuous, true);
+  assert.equal(sessionContext(vnTime(MONDAY, 9, 5)).isContinuous, false, 'ATO khớp định kỳ không phải liên tục');
+  assert.equal(sessionContext(vnTime(MONDAY, 9, 5)).isMatchingHours, true, 'ATO vẫn là giờ khớp');
+});
+
+test('session: giờ hiển thị đúng múi VN và thứ tiếng Việt', () => {
+  const s = sessionContext(vnTime(MONDAY, 10, 30));
+  assert.equal(s.vnTime, '10:30');
+  assert.equal(s.vnWeekday, 'thứ hai');
+});
+
+test('orderSessionNote: null trong giờ liên tục, có cảnh báo ngoài giờ', () => {
+  assert.equal(orderSessionNote(vnTime(MONDAY, 10, 0)), null);
+  const note = orderSessionNote(vnTime(MONDAY, 12, 0));
+  assert.ok(note!.includes('nghỉ trưa'), note!);
+  const atc = orderSessionNote(vnTime(MONDAY, 14, 35));
+  assert.ok(atc!.includes('ATC'), atc!);
+  assert.ok(atc!.includes('KHÔNG sửa/hủy'), 'ATC phải nhắc cấm sửa hủy');
+});
+
+// ── Toán size vị thế ────────────────────────────────
+
+test('positionSize: toán chuẩn — rủi ro 10tr, cắt lỗ 1500đ/cổ → tròn xuống lô 100', () => {
+  const s = positionSize({ entry: 25500, stop: 24000, riskBudget: 10_000_000 });
+  assert.equal(s.riskPerShare, 1500);
+  assert.equal(s.rawShares, 6666);
+  assert.equal(s.shares, 6600, 'tròn XUỐNG lô 100 — tròn lên là vượt ngân sách');
+  assert.equal(s.capital, 6600 * 25500);
+  assert.equal(s.actualRisk, 6600 * 1500);
+  assert.ok(s.actualRisk <= 10_000_000);
+  assert.ok(s.notes.some((n) => n.includes('tròn xuống lô')));
+  assert.ok(s.disclaimer.includes('không phải khuyến nghị'));
+});
+
+test('positionSize: target cho reward/risk, input sai thì InputError', () => {
+  const s = positionSize({ entry: 25000, stop: 24000, riskBudget: 5_000_000, target: 28000 });
+  assert.equal(s.rewardRiskRatio, 3, 'lời 3000 / rủi ro 1000 = 3R');
+  assert.throws(() => positionSize({ entry: 24000, stop: 25000, riskBudget: 1_000_000 }), SizeInputError, 'entry dưới stop là phi lý chiều mua');
+  assert.throws(() => positionSize({ entry: 25000, stop: 25000, riskBudget: 1_000_000 }), SizeInputError);
+  assert.throws(() => positionSize({ entry: 25000, stop: 24000, riskBudget: 0 }), SizeInputError);
+  assert.throws(() => positionSize({ entry: 25000, stop: 24000, riskBudget: 1_000_000, target: 24000 }), SizeInputError, 'target phải trên entry');
+});
+
+test('positionSize: dưới một lô thì cảnh báo lô lẻ', () => {
+  const s = positionSize({ entry: 25500, stop: 25000, riskBudget: 30_000 });
+  assert.ok(s.rawShares < 100, 'chỉ đủ 60 cổ');
+  assert.equal(s.shares, 0);
+  assert.ok(s.notes.some((n) => n.includes('lô lẻ')), s.notes.join(' | '));
+});
+
+test('positionSize: stop sát dưới 1% thì nhắc nhiễu quét stop', () => {
+  const s = positionSize({ entry: 25500, stop: 25350, riskBudget: 10_000_000 });
+  assert.ok(s.riskPctOfEntry < 1, `${s.riskPctOfEntry}%`);
+  assert.ok(s.notes.some((n) => n.includes('quá sát')), s.notes.join(' | '));
+});
+
+test('positionSize: stop rất xa thì nhắc kiểm tra luận điểm', () => {
+  const s = positionSize({ entry: 25000, stop: 20000, riskBudget: 10_000_000 });
+  assert.ok(s.notes.some((n) => n.includes('rất xa')), s.notes.join(' | '));
+});
+
+// ── Bước giá theo sàn ───────────────────────────────
+
+test('tickStep: HOSE theo 3 vùng giá, HNX/UPCOM 100đ phẳng', () => {
+  assert.equal(tickStep('HOSE', 9500), 10);
+  assert.equal(tickStep('HOSE', 25000), 50);
+  assert.equal(tickStep('HOSE', 60000), 100);
+  assert.equal(tickStep('HOSE', 9999), 10, 'dưới 10.000 vẫn bước 10');
+  assert.equal(tickStep('HOSE', 10000), 50);
+  assert.equal(tickStep('HOSE', 49950), 50);
+  assert.equal(tickStep('HOSE', 50000), 100);
+  assert.equal(tickStep('HNX', 5000), 100);
+  assert.equal(tickStep('UPCOM', 99000), 100);
+});
+
+test('tickViolation: HPG (HOSE) giá lẻ bước 50 thì lỗi kèm giá gợi ý', () => {
+  // HPG trong danh mục nhúng là HOSE — giá 25.530 không chia hết 50 → vi phạm chắc chắn
+  const v = tickViolation('HPG', 25530);
+  assert.ok(v !== null, 'HPG 25.530 phải vi phạm bước 50đ');
+  assert.ok(v!.includes('bước giá 50'), v!);
+  assert.ok(v!.includes('25.500'), v!);
+  assert.ok(v!.includes('Không gửi lệnh'), v!);
+  assert.equal(tickViolation('HPG', 25500), null, '25.500 chia hết 50 — hợp lệ');
+  assert.equal(tickViolation('HPG', 9110), null, 'dưới 10k: bước 10, 9110 chia hết 10');
+  assert.notEqual(tickViolation('HPG', 9103), null, 'dưới 10k: 9103 lẻ bước 10');
+  assert.equal(tickViolation('MÃKHÔNGCÓ', 12345), null, 'mã lạ không kiểm — DNSE kiểm cuối');
+});
+
+// ── Resample tuần ───────────────────────────────────
+
+test('resampleWeekly: gom theo tuần lịch thứ hai, OHLC đúng', () => {
+  // Tuần 1: thứ hai 05/01 → thứ sáu 09/01; tuần 2: thứ hai 12/01
+  const dated = [
+    { date: '20260105', bar: bar(100, 105, 99, 102, 100) },
+    { date: '20260106', bar: bar(102, 108, 101, 106, 200) },
+    { date: '20260107', bar: bar(106, 107, 98, 99, 300) },
+    { date: '20260112', bar: bar(99, 110, 99, 109, 400) },
+  ];
+  const w = resampleWeekly(dated);
+  assert.equal(w.length, 2);
+  assert.deepEqual(w[0], { open: 100, high: 108, low: 98, close: 99, volume: 600 }, 'tuần 1: open đầu tuần, close cuối tuần, high/low trộn, volume cộng');
+  assert.deepEqual(w[1], { open: 99, high: 110, low: 99, close: 109, volume: 400 });
+});
+
+// ── Tích hợp analyzeStock ───────────────────────────
+
+/** Chart giả dạng StockChartResult từ chuỗi bars + ngày tăng dần */
+function chartOf(bars: Bar[], startDate = '20250102') {
+  const rows = bars.map((b, i) => {
+    const d = new Date(Date.UTC(Number(startDate.slice(0, 4)), Number(startDate.slice(4, 6)) - 1, Number(startDate.slice(6, 8)) + i));
+    return {
+      date: d.toISOString().slice(0, 10).replace(/-/g, ''),
+      open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, amount: null,
+    };
+  }).reverse(); // rows mới nhất trước theo contract
+  return { code: 'HPG', period: 'day' as const, unit: null, rows, truncated: false };
+}
+
+test('analyzeStock trả đủ các trường mới: patterns, weeklyTrend, history, session', () => {
+  const bars = waveSeries(250);
+  const a = analyzeStock('HPG', chartOf(bars), null);
+  assert.ok(a);
+  assert.ok(Array.isArray(a!.patterns), 'patterns là mảng (có thể rỗng)');
+  assert.ok(['tăng', 'giảm', 'chuyển pha', 'không rõ'].includes(a!.weeklyTrend.state), a!.weeklyTrend.state);
+  assert.ok(typeof a!.weeklyTrend.detail === 'string' && a!.weeklyTrend.detail.length > 0);
+  assert.ok(a!.history !== null, 'chuỗi 250 nến phải có backtest-lite');
+  assert.ok(a!.history!.horizons.length === 3);
+  assert.ok(a!.session.phase, 'có ngữ cảnh phiên');
+  assert.ok(typeof a!.session.isContinuous === 'boolean');
+});
+
+test('analyzeStock: khối ngoại được cộng vào điểm khi có dữ liệu', () => {
+  const bars = waveSeries(100);
+  const without = analyzeStock('HPG', chartOf(bars), null, null)!;
+  const withBuy = analyzeStock('HPG', chartOf(bars), null, { netQty: 500_000 })!;
+  const foreignComp = withBuy.components.find((cp) => cp.key === 'foreign');
+  assert.ok(foreignComp, 'có component khối ngoại khi truyền netQty');
+  assert.ok(foreignComp!.points > 0, 'mua ròng → điểm dương');
+  assert.ok(!without.components.some((cp) => cp.key === 'foreign'), 'không truyền thì không component ngoại');
+  assert.notEqual(withBuy.score, without.score, 'điểm tổng đổi khi có dòng ngoại');
+});
+
+// ── Cờ lô lẻ trong danh mục ─────────────────────────
+
+test('scanPortfolio: vị thế lô lẻ bị cờ, lô chẵn thì không', () => {
+  const mk = (qty: number) => ({
+    holdings: [{
+      code: 'HPG', name: 'Hòa Phát', qty, sellableQty: qty, profitRate: 5, evalAmount: qty * 25000,
+      avgPrice: 24000, currentPrice: 25000, profit: qty * 1000,
+    }],
+    totals: {
+      estimatedAssets: qty * 25000, profitRate: 5, totalBuy: qty * 24000, totalEval: qty * 25000,
+      totalProfit: qty * 1000, cash: null, purchasingPower: null, note: null,
+    },
+  }) as never;
+  const odd = scanPortfolio(mk(150), new Map());
+  assert.ok(odd.positions[0].flags.some((f) => f.includes('lô lẻ')), odd.positions[0].flags.join(' | '));
+  assert.ok(odd.positions[0].flags.find((f) => f.includes('lô lẻ'))!.includes('50cp'), 'phần lẻ là 50');
+  const even = scanPortfolio(mk(200), new Map());
+  assert.ok(!even.positions[0].flags.some((f) => f.includes('lô lẻ')), 'lô chẵn không cờ lô lẻ');
+});

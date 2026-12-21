@@ -17,6 +17,9 @@ import {
 import { parseOrderFilter, type OrderLog } from './audit.ts';
 import { ensureBound, type BindDeps } from './binding.ts';
 import { analyzeMarket, analyzeStock, scanPortfolio } from './analyze/index.ts';
+import { positionSize, SizeInputError } from './analyze/sizing.ts';
+import { tickStep } from './brokers/dnse/orders.ts';
+import { searchListing } from './brokers/dnse/listing.ts';
 import type { Feature } from './brokers/features.ts';
 import type { Ops } from './brokers/ops.ts';
 import { BrokerError, UnsupportedError, UnsupportedValueError, type Broker, type Brokers, type OpCtx } from './brokers/types.ts';
@@ -481,10 +484,48 @@ export function createApp(deps: Deps) {
 
   // ── Decision-support: phân tích định lượng xác định, chỉ đọc ──────
   // Nến phân tích cố định: ngày, 150 nến (~7 tháng) — đủ cho MA100 và vị trí chu kỳ
-  const ANALYSIS_QUERY: ChartQuery = { period: 'day', unit: null, count: 150, date: null };
+  const ANALYSIS_QUERY: ChartQuery = { period: 'day', unit: null, count: 250, date: null };
 
   /** stockChart op của feature analyze — dùng trong vòng lặp portfolio */
   const brokerOfOps = (c: { get: (k: 'broker') => unknown }) => opOf(c, 'analyze', 'stockChart');
+
+  /**
+   * GET /api/analyze/size?entry=&stop=&risk=&target=&code= — toán quản trị rủi ro thuần túy.
+   * Không gọi DNSE: phép tính trên con số user nhập. code tùy chọn để cảnh báo bước giá sàn.
+   */
+  api.get('/analyze/size', (c) => {
+    opOf(c, 'analyze', 'stockChart'); // gate theo feature analyze — endpoint thuần toán nhưng thuộc mặt decision-support
+    requirePermission(c.get('user'), 'info');
+    const num = (name: string): number | null => {
+      const raw = c.req.query(name);
+      if (raw === undefined || raw === '') return null;
+      const v = Number(raw);
+      return Number.isFinite(v) ? v : null;
+    };
+    try {
+      const entry = num('entry');
+      const stop = num('stop');
+      const risk = num('risk');
+      if (entry === null || stop === null || risk === null) {
+        return c.json({ error: 'Cần đủ entry, stop, risk (đồng, số dương). Ví dụ: /api/analyze/size?entry=25500&stop=24000&risk=10000000' }, 400);
+      }
+      const result = positionSize({ entry, stop, riskBudget: risk, target: num('target') });
+      const code = c.req.query('code')?.trim().toUpperCase();
+      if (code) {
+        const listed = searchListing(code);
+        if (listed) {
+          for (const [label, price] of [['entry', entry], ['stop', stop]] as const) {
+            const step = tickStep(listed.exchange, price);
+            if (price % step !== 0) result.notes.push(`${label} ${price.toLocaleString('vi-VN')}đ không chẵn bước giá ${step}đ của sàn ${listed.exchange} — lệnh LO giá này sẽ bị từ chối`);
+          }
+        }
+      }
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof SizeInputError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  });
 
   api.get('/analyze/stocks/:code', async (c) => {
     const chartOp = opOf(c, 'analyze', 'stockChart');
@@ -498,7 +539,15 @@ export function createApp(deps: Deps) {
       if (!(err instanceof BrokerError)) throw err;
       // Thiếu giá hiện tại (broker lỗi) vẫn phân tích được phần nến — trần/sàn sẽ null
     }
-    const analysis = analyzeStock(code, chart, info);
+    // Khối ngoại trong ngày (best-effort — DNSE giới hạn 1 ngày/call nên chỉ lấy phiên hiện tại)
+    let foreign = null;
+    try {
+      const inv = await opOf(c, 'analyze', 'stockInvestors')(ctx(c), code, {}, '') as { investors?: Array<{ netQty: number | null }> };
+      foreign = inv.investors?.[0] ?? null;
+    } catch (err) {
+      if (!(err instanceof BrokerError)) throw err;
+    }
+    const analysis = analyzeStock(code, chart, info, foreign);
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });
