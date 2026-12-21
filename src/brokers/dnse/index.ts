@@ -7,7 +7,7 @@
  */
 
 import { AuthError } from '../../auth.ts';
-import { kstDate } from '../../input.ts';
+import { vnCompactDate } from '../../input.ts';
 import { sha256 } from '../../store.ts';
 import { FEATURES, type Feature, type FeatureTable } from '../features.ts';
 import type { Broker, OpCtx } from '../types.ts';
@@ -114,7 +114,7 @@ export function dnseBroker(deps: DnseBrokerDeps): Broker<DnseCreds> {
       filledOrders: (ctx) => filledOrders(m(ctx)),
       fillsOn: (ctx, date) => fillsOn(m(ctx), date),
       orderStatus: (ctx, orderNo, code) => orderStatus(m(ctx), orderNo, code),
-      orderHistory: (ctx, q) => orderHistory(m(ctx), q, kstDate(now())),
+      orderHistory: (ctx, q) => orderHistory(m(ctx), q, vnCompactDate(now())),
       otpStatus: async (ctx) => {
         const t = client.tradingToken(ctx.user.id, ctx.creds);
         return { valid: t !== null, expiresAt: t !== null ? new Date(t.expiresAt).toISOString() : null };

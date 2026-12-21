@@ -25,7 +25,8 @@ export function parseSymbol(raw: string, _us = false): string {
 }
 
 /** Ngày theo giờ Việt Nam (UTC+7), dạng yyyyMMdd */
-export function kstDate(ms: number): string {
+/** Ngày theo giờ Việt Nam (UTC+7) dạng compact yyyyMMdd — mặc định date cho chart/fills */
+export function vnCompactDate(ms: number): string {
   return new Date(ms + 7 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
 }
 

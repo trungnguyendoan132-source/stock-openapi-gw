@@ -28,7 +28,7 @@ import { addNotice, requireConsent } from './consent.ts';
 import { guideText } from './guide.ts';
 import { linkTtlMs, validity } from './link-mail.ts';
 import {
-  CHART_UNITS, dateParam, INDEX_CHART_PERIODS, InputError, kstDate, parseAvailable, parseChartQuery, parseCode, parseConfirm, parseOrder, parseSearchQuery,
+  CHART_UNITS, dateParam, INDEX_CHART_PERIODS, InputError, vnCompactDate, parseAvailable, parseChartQuery, parseCode, parseConfirm, parseOrder, parseSearchQuery,
   STOCK_CHART_PERIODS, type ChartQuery,
 } from './input.ts';
 import type { Mailer } from './mailer.ts';
@@ -398,7 +398,7 @@ export function createApp(deps: Deps) {
   /** Đọc chart query theo từ vựng public API và kiểm kỳ khung/đơn vị có trong bảng công ty đó không */
   const chartQuery = (c: Context<Env>, feature: 'chart' | 'index-chart'): ChartQuery => {
     const periods = feature === 'chart' ? STOCK_CHART_PERIODS : INDEX_CHART_PERIODS;
-    const q = parseChartQuery(c.req.query(), periods, kstDate(now()), CHART_UNITS);
+    const q = parseChartQuery(c.req.query(), periods, vnCompactDate(now()), CHART_UNITS);
     requireValue(c, feature, q.unit === null ? q.period : `${q.period}:${q.unit}`);
     return q;
   };
@@ -465,7 +465,7 @@ export function createApp(deps: Deps) {
     const op = opOf(c, 'investors', 'stockInvestors');
     requirePermission(c.get('user'), 'info');
     const code = parseCode(c.req.param('code'));
-    return c.json(await op(ctx(c), code, c.req.query(), kstDate(now())));
+    return c.json(await op(ctx(c), code, c.req.query(), vnCompactDate(now())));
   });
 
   api.get('/index/:code', async (c) => {
@@ -658,7 +658,7 @@ export function createApp(deps: Deps) {
   api.get('/history', async (c) => {
     const op = opOf(c, 'history', 'orderHistory');
     requirePermission(c.get('user'), 'balance');
-    return c.json(await op(ctx(c), c.req.query(), kstDate(now())));
+    return c.json(await op(ctx(c), c.req.query(), vnCompactDate(now())));
   });
 
   // Tra cứu lệnh: chỉ cần một trong balance/buy/sell. Đường dẫn cố định đặt trước /orders/:orderNo
@@ -677,7 +677,7 @@ export function createApp(deps: Deps) {
     const pastOp = opOf(c, 'orders', 'fillsOn');
     requireAnyPermission(c.get('user'), ORDER_VIEW);
     const date = dateParam(c.req.query('date'), 'date');
-    if (date === null || date === kstDate(now())) {
+    if (date === null || date === vnCompactDate(now())) {
       return c.json(await todayOp(ctx(c)));
     }
     return c.json(await pastOp(ctx(c), date));
