@@ -181,8 +181,9 @@ python3 stock_openapi_gw.py analyze HPG                   phân tích một mã:
 python3 stock_openapi_gw.py market-scan                   trạng thái thị trường: regime VNINDEX (uptrend/downtrend/sideways), độ rộng
 python3 stock_openapi_gw.py portfolio-scan                quét danh mục của user: cờ tập trung/margin/T+2, score từng vị thế (quyền balance)
 python3 stock_openapi_gw.py scan HPG HSG NKG                quét compact nhiều mã xếp theo score — sàng lọc nhanh trước khi analyze sâu; tối đa 30 mã/lần (quyền info)
-python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG]
+python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG] [--stop-atr 2]
                                                           toán size vị thế: entry, stop, ngân sách rủi ro (đồng) -> số cổ tối đa tròn xuống lô 100
+                                                          --stop-atr 2: bỏ qua stop nhập tay, stop tự động = entry - 2xATR14 của mã (cần --code) — đúng chuẩn stop theo biên lắc thực
 
 analyze là phân tích kỹ thuật ĐỊNH LƯỢNG phía server tính từ nến ngày (MA/RSI/MACD/Bollinger/vị trí giá/khối lượng):
 score cao/thấp KHÔNG phải khuyến nghị mua/bán — đó là đầu vào cho agent và user tự quyết. Mọi thành phần điểm đều kèm lý do đọc được.
@@ -355,7 +356,7 @@ GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"code", "name
 GET  /api/analyze/market[?index=HNXINDEX|UPCOM]  → trạng thái chỉ số (mặc định VNINDEX): {"index", "name", "value", "changeRate", "regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session", "intraday", "bluechip", "barCount", "disclaimer"} — intraday là gap/pace khối lượng TOÀN THỊ TRƯỜNG phiên hiện tại; bluechip là cấu trúc dòng tiền theo vốn hóa (VN30/VNINDEX cho HOSE, HNX30/HNXINDEX cho HNX, UPCOM không có): diff20 = biên độ blue-chip trừ chỉ số chung 20 phiên, dương ≥1.5 là blue-chip dẫn dắt (sóng lành mạnh), âm ≤-1.5 là tiền lan small/midcap (pha đầu cơ, dễ đảo chiều)
 GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "totals", "cashWeightPct", "weightedScore", "marketComparison", "positionsWithoutData", "disclaimer"} — weightedScore là điểm danh mục theo tỷ trọng (tiền nằm ở mã tốt hay xấu), marketComparison đếm vị thế mạnh/yếu hơn VNINDEX; portfolioFlags còn tích hợp sẵn cảnh báo quyền mua chưa đăng ký ([quyền]) và dư nợ margin thật/đáo hạn ([margin]) từ loans+rights — rà soát danh mục là thấy ngay rủi ro mất tiền, không cần gọi riêng
 GET  /api/analyze/scan?codes=HPG,HSG  → quét compact nhiều mã (quyền info): {"count", "rows": [{"code","exchange","price","changeRate","score","label","rsi14","atr14Pct","liquidityTy","offSeriesHigh","relDiff20","benchmarkIndex","flags"}], "errors", "note"} — rows xếp theo score giảm dần, tối đa 30 mã; scan chỉ sàng lọc, quyết định cần analyze sâu từng mã
-GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"entry", "stop", "riskBudget", "riskPerShare", "riskPctOfEntry", "rawShares", "shares", "capital", "actualRisk", "target", "rewardRiskRatio", "notes", "disclaimer"} — thuần toán, không gọi DNSE
+GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"entry", "stop", "riskBudget", "riskPerShare", "riskPctOfEntry", "rawShares", "shares", "capital", "actualRisk", "target", "rewardRiskRatio", "notes", "disclaimer"} — chế độ stop nhập tay là thuần toán không gọi DNSE; chế độ stopAtr=2&code=HPG thì stop tự động từ ATR14 của mã (gọi chart, response thêm atr14, stopSource)
 GET  /api/index/{VNINDEX|VN30|HNXINDEX|HNX30|UPCOM}[/chart?...]
 GET  /api/balance                 → {"holdings": [...], "totals": {...}}
 GET  /api/loans                   → {"loans": [...], "totalRemainPrincipal", "totalRemainInterest", "warnings", "note"} — dư nợ margin + cảnh báo đáo hạn

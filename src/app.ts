@@ -16,7 +16,8 @@ import {
 } from './auth.ts';
 import { parseOrderFilter, type OrderLog } from './audit.ts';
 import { ensureBound, type BindDeps } from './binding.ts';
-import { analyzeMarket, analyzeStock, benchmarkIndexOf, scanPortfolio } from './analyze/index.ts';
+import { analyzeMarket, analyzeStock, benchmarkIndexOf, barsOf, scanPortfolio } from './analyze/index.ts';
+import { atr } from './analyze/indicators.ts';
 import { parseScanCodes, pooled, scanRowOf, SCAN_CAP, SCAN_CONCURRENCY, type ScanRow } from './analyze/scan.ts';
 import { positionSize, SizeInputError } from './analyze/sizing.ts';
 import { tickStep } from './brokers/dnse/orders.ts';
@@ -506,8 +507,8 @@ export function createApp(deps: Deps) {
    * GET /api/analyze/size?entry=&stop=&risk=&target=&code= — toán quản trị rủi ro thuần túy.
    * Không gọi DNSE: phép tính trên con số user nhập. code tùy chọn để cảnh báo bước giá sàn.
    */
-  api.get('/analyze/size', (c) => {
-    opOf(c, 'analyze', 'stockChart'); // gate theo feature analyze — endpoint thuần toán nhưng thuộc mặt decision-support
+  api.get('/analyze/size', async (c) => {
+    const chartOp = opOf(c, 'analyze', 'stockChart'); // gate theo feature analyze — endpoint thuần toán nhưng thuộc mặt decision-support
     requirePermission(c.get('user'), 'info');
     const num = (name: string): number | null => {
       const raw = c.req.query(name);
@@ -517,13 +518,48 @@ export function createApp(deps: Deps) {
     };
     try {
       const entry = num('entry');
-      const stop = num('stop');
+      let stop = num('stop');
       const risk = num('risk');
+      const stopAtr = num('stopAtr');
+      const code = c.req.query('code')?.trim().toUpperCase();
+      if (stopAtr !== null) {
+        // Stop tự động theo ATR14 — đúng quy trình guide khuyên (stop cách entry 1.5-2×ATR) thay vì agent tự tính tay.
+        // Chart nghìn đồng → đổi đồng; tròn XUỐNG theo bước giá sàn (stop xa hơn = size nhỏ hơn = chiều an toàn).
+        if (stop !== null) return c.json({ error: 'Không truyền đồng thời stop và stopAtr — chọn một: stop tự nhập hoặc stop tự động theo ATR.' }, 400);
+        if (!code) return c.json({ error: 'stopAtr cần kèm code để lấy chuỗi nến tính ATR14. Ví dụ: /api/analyze/size?entry=25500&risk=10000000&code=HPG&stopAtr=2' }, 400);
+        if (stopAtr <= 0 || stopAtr > 10) return c.json({ error: 'stopAtr là hệ số nhân ATR14 dương, thường 1.5-2 (vượt 10 là vô nghĩa).' }, 400);
+        if (entry === null || risk === null) {
+          return c.json({ error: 'Cần đủ entry, risk (đồng, số dương) cùng code + stopAtr. Ví dụ: /api/analyze/size?entry=25500&risk=10000000&code=HPG&stopAtr=2' }, 400);
+        }
+        const chart = await chartOp(ctx(c), code, { period: 'day', unit: null, count: 30, date: null });
+        // Chart cổ phiếu đã quy đổi sang ĐỒNG ngay từ tầng parse broker (nghìn đồng × 1000) — KHÔNG nhân lại
+        const atr14dong = atr(barsOf(chart), 14);
+        if (atr14dong === null) {
+          return c.json({ error: `Không đủ nến ngày của ${code} để tính ATR14 (cần ít nhất 15 nến) — nhập stop thủ công thay thế.` }, 422);
+        }
+        const listed = searchListing(code);
+        const rawStop = entry - stopAtr * atr14dong;
+        // Tròn xuống theo bước giá sàn — lệnh LO ở stop này phải hợp lệ, và stop xa hơn là chiều an toàn cho size
+        const step = listed ? tickStep(listed.exchange, rawStop) : 1;
+        stop = Math.floor(rawStop / step) * step;
+        if (stop <= 0 || stop >= entry) {
+          return c.json({ error: `ATR14 của ${code} quá lớn so với entry: stop tính ra ${Math.round(stop).toLocaleString('vi-VN')}đ không hợp lệ. Kiểm tra lại entry hoặc nhập stop thủ công.` }, 422);
+        }
+        const result = positionSize({ entry, stop, riskBudget: risk, target: num('target') });
+        result.notes.unshift(`stop ${stop.toLocaleString('vi-VN')}đ tự động = entry − ${stopAtr}×ATR14 (${Math.round(atr14dong).toLocaleString('vi-VN')}đ, đã tròn theo bước giá sàn) — stop theo biên lắc thực của mã thay vì con số cảm tính`);
+        const result2 = { ...result, atr14: Math.round(atr14dong), stopSource: 'atr' as const };
+        if (listed) {
+          for (const [label, price] of [['entry', entry]] as const) {
+            const stepIn = tickStep(listed.exchange, price);
+            if (price % stepIn !== 0) result2.notes.push(`${label} ${price.toLocaleString('vi-VN')}đ không chẵn bước giá ${stepIn}đ của sàn ${listed.exchange} — lệnh LO giá này sẽ bị từ chối`);
+          }
+        }
+        return c.json(result2);
+      }
       if (entry === null || stop === null || risk === null) {
-        return c.json({ error: 'Cần đủ entry, stop, risk (đồng, số dương). Ví dụ: /api/analyze/size?entry=25500&stop=24000&risk=10000000' }, 400);
+        return c.json({ error: 'Cần đủ entry, stop, risk (đồng, số dương). Ví dụ: /api/analyze/size?entry=25500&stop=24000&risk=10000000 — hoặc stop tự động theo ATR: thay stop bằng code + stopAtr=2' }, 400);
       }
       const result = positionSize({ entry, stop, riskBudget: risk, target: num('target') });
-      const code = c.req.query('code')?.trim().toUpperCase();
       if (code) {
         const listed = searchListing(code);
         if (listed) {

@@ -31,7 +31,7 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py market-scan [HNXINDEX|UPCOM]  trạng thái thị trường (mặc định VNINDEX; chọn sàn nhà khác nếu cần)
   python3 stock_openapi_gw.py portfolio-scan                quét rủi ro danh mục (tập trung, margin, T+2)
   python3 stock_openapi_gw.py scan HPG HSG NKG                quét compact nhiều mã, xếp theo score — sàng lọc trước khi phân tích sâu
-  python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG]
+  python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG] [--stop-atr 2]
                                                           toán size vị thế: giá mua, giá cắt lỗ, ngân sách rủi ro (đồng)
                                                           -> số cổ tối đa tròn lô 100. KHÔNG phải khuyến nghị
   python3 stock_openapi_gw.py balance                     danh mục đầu tư
@@ -256,9 +256,13 @@ def scan_codes(codes):
     return _call("GET", "/analyze/scan" + _query([("codes", ",".join(codes))]))
 
 
-def position_size(entry, stop, risk, target=None, code=None):
-    """Toán size vị thế: rủi ro tối đa risk đồng nếu chạm stop -> số cổ tối đa (tròn xuống lô 100)"""
-    params = [("entry", entry), ("stop", stop), ("risk", risk)]
+def position_size(entry, stop, risk, target=None, code=None, stop_atr=None):
+    """Toán size vị thế: rủi ro tối đa risk đồng nếu chạm stop -> số cổ tối đa (tròn xuống lô 100); stop_atr=2 thì stop tự động = entry - 2xATR14 (cần code)"""
+    params = [("entry", entry), ("risk", risk)]
+    if stop_atr is not None:
+        params.append(("stopAtr", stop_atr))
+    else:
+        params.append(("stop", stop))
     if target is not None:
         params.append(("target", target))
     if code:
@@ -479,7 +483,8 @@ def _run(cmd, rest, opts):
     if cmd == "size" and len(rest) == 3:
         entry, stop, risk = _ints(rest, "size 25500 24000 10000000")
         target = opts.get("--target")
-        return position_size(entry, stop, risk, int(target) if target else None, opts.get("--code"))
+        stop_atr = opts.get("--stop-atr")
+        return position_size(entry, stop, risk, int(target) if target else None, opts.get("--code"), stop_atr)
     if cmd == "balance" and not rest:
         return balance()
     if cmd == "cash" and not rest:

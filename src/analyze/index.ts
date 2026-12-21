@@ -21,7 +21,7 @@ export type { SignalLabel, StockSignal };
 export { scoreStock };
 
 /** Một nến ngày có đủ giá — bỏ qua nến thiếu close/open */
-function barsOf(chart: StockChartResult | IndexChartResult): Bar[] {
+export function barsOf(chart: StockChartResult | IndexChartResult): Bar[] {
   // rows mới nhất trước → đảo lại thành cũ trước (chronological)
   const out: Bar[] = [];
   for (const row of [...chart.rows].reverse()) {
