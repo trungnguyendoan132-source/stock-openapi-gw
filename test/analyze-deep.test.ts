@@ -351,3 +351,39 @@ test('scanPortfolio: vị thế lô lẻ bị cờ, lô chẵn thì không', () 
   const even = scanPortfolio(mk(200), new Map());
   assert.ok(!even.positions[0].flags.some((f) => f.includes('lô lẻ')), 'lô chẵn không cờ lô lẻ');
 });
+
+// ── Thanh khoản theo tỷ đồng ─────────────────────────
+
+/** Bars với close+volume kiểm soát được: giá trị khớp/phiên = close × volume */
+function liquidBars(count: number, close: number, volume: number): Bar[] {
+  return Array.from({ length: count }, (_, i) => ({ open: close, high: close * 1.01, low: close * 0.99, close, volume }));
+}
+
+test('thanh khoản cực thấp (<1 tỷ/phiên): cờ cảnh báo khó thoát vị thế', () => {
+  // close 25000đ × volume 20.000 cp = 0,5 tỷ/phiên
+  const a = analyzeStock('ABC', chartOf(liquidBars(150, 25000, 20_000)), null)!;
+  assert.equal(a.liquidity.avgDailyValue20Billion, 0.5);
+  assert.ok(a.riskFlags.some((f) => f.includes('THANH KHOẢN CỰC THẤP')), JSON.stringify(a.riskFlags));
+});
+
+test('thanh khoản thấp (1-5 tỷ/phiên): cờ trượt giá, không phải cờ cực thấp', () => {
+  // 25000đ × 100.000 cp = 2,5 tỷ/phiên
+  const a = analyzeStock('ABC', chartOf(liquidBars(150, 25000, 100_000)), null)!;
+  assert.equal(a.liquidity.avgDailyValue20Billion, 2.5);
+  assert.ok(a.riskFlags.some((f) => f.includes('thanh khoản thấp')));
+  assert.ok(!a.riskFlags.some((f) => f.includes('CỰC THẤP')));
+});
+
+test('thanh khoản tốt (>5 tỷ/phiên): không cờ nào', () => {
+  // 25000đ × 1.000.000 cp = 25 tỷ/phiên — bluechip nhỏ
+  const a = analyzeStock('ABC', chartOf(liquidBars(150, 25000, 1_000_000)), null)!;
+  assert.equal(a.liquidity.avgDailyValue20Billion, 25);
+  assert.ok(!a.riskFlags.some((f) => f.toLowerCase().includes('thanh khoản')));
+});
+
+test('volume zero/null toàn chuỗi: avgDailyValue null, không crash không cờ', () => {
+  const bars = liquidBars(150, 25000, 0);
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  assert.equal(a.liquidity.avgDailyValue20Billion, null);
+  assert.ok(!a.riskFlags.some((f) => f.toLowerCase().includes('thanh khoản')));
+});

@@ -127,6 +127,8 @@ export interface StockAnalysis {
   intraday: IntradayContext | null;
   /** Sức mạnh tương đối so với VNINDEX — null khi không có chuỗi chỉ số để so */
   relativeToIndex: RelativeStrength | null;
+  /** Thanh khoản: giá trị khớp trung bình 20 phiên, TỶ ĐỒNG — thước đo thoát vị thế của TTCK VN */
+  liquidity: { avgDailyValue20Billion: number | null };
   /** Số nến đã dùng — agent biết độ tin cậy của phân tích */
   barCount: number;
   disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định';
@@ -171,6 +173,17 @@ export function analyzeStock(
   const patterns = detectPatterns(result.bars);
   const weeklyTrend = weeklyTrendOf(datedBarsOf(chart));
   const history = signalHistory(result.bars, result.signal.score, result.signal.label);
+  // Thanh khoản theo tỷ đồng — lăng kính chuẩn của trader VN: dưới 1 tỷ/phiên gần như kẹt vị thế,
+  // dưới 5 tỷ thì lệnh vài trăm triệu đã tự đẩy giá (trượt giá nghiêm trọng)
+  const values20 = result.bars.slice(-20).map((b) => b.close * b.volume).filter((v) => v > 0);
+  const avgDailyValue20Billion = values20.length >= 5 ? round2(values20.reduce((s, v) => s + v, 0) / values20.length / 1e9) : null;
+  const liquidityFlags: string[] = [];
+  if (avgDailyValue20Billion !== null && avgDailyValue20Billion < 1) {
+    liquidityFlags.push(`THANH KHOẢN CỰC THẤP: trung bình chỉ ~${avgDailyValue20Billion} tỷ/phiên — khó thoát vị thế, lệnh nhỏ cũng đẩy giá, cân nhắc bỏ qua hoặc giữ size rất nhỏ`);
+  } else if (avgDailyValue20Billion !== null && avgDailyValue20Billion < 5) {
+    liquidityFlags.push(`thanh khoản thấp: trung bình ~${avgDailyValue20Billion} tỷ/phiên — lệnh vài trăm triệu đã trượt giá đáng kể, chia nhỏ lệnh và dùng LO`);
+  }
+
   // Phân kỳ đa khung: ngày nói một đằng tuần nói một nẻo — agent phải biết
   const extraNotes: string[] = [];
   if (weeklyTrend.state === 'giảm' && result.signal.score >= 15) extraNotes.push('PHÂN KỲ KHUNG: tín hiệu ngày tích cực nhưng xu hướng tuần vẫn giảm — nhịp hồi trong downtrend, không phải đảo chiều');
@@ -183,7 +196,7 @@ export function analyzeStock(
     score: result.signal.score,
     label: result.signal.label,
     components: result.signal.components,
-    riskFlags: result.signal.riskFlags,
+    riskFlags: [...result.signal.riskFlags, ...liquidityFlags],
     dataNotes: [...result.signal.dataNotes, ...extraNotes],
     indicators: {
       sma20: round1(sma(closes, 20)),
@@ -214,6 +227,7 @@ export function analyzeStock(
         datedBarsOf(opts.indexChart).map((d) => ({ date: d.date, close: d.bar.close })),
       )
       : null,
+    liquidity: { avgDailyValue20Billion },
     barCount: result.bars.length,
     disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',
   };

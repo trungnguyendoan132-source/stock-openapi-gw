@@ -442,3 +442,14 @@ test('analyze route: relativeToIndex có mặt — HPG ngang trong khi VNINDEX t
   assert.equal(typeof rel.alignedDays, 'number');
   assert.ok((rel.alignedDays as number) > 100, 'hai chuỗi 150 nến khớp phần lớn ngày');
 });
+
+test('analyze route: trường liquidity/relativeToIndex có mặt trong response', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, () => 25));
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.ok('liquidity' in body);
+  assert.ok('avgDailyValue20Billion' in (body.liquidity as Record<string, unknown>));
+  assert.ok('relativeToIndex' in body);
+});
