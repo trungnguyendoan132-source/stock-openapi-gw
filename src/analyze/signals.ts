@@ -110,13 +110,15 @@ function momentumScore(closes: readonly number[], rsiNow: number | null): { comp
 }
 
 /** Điểm khối lượng ±15: volume đột biến đi kèm hướng giá + nhịp phiên tăng/giảm */
-function volumeScore(bars: readonly Bar[]): ScoreComponent {
+function volumeScore(bars: readonly Bar[]): { comp: ScoreComponent; flags: string[]; notes: string[] } {
   const closes = bars.map((b) => b.close);
   const vols = bars.map((b) => b.volume);
   const ratio = volumeRatio(vols, 20);
   const last = bars[bars.length - 1];
   let pts = 0;
   const why: string[] = [];
+  const flags: string[] = [];
+  const notes: string[] = [];
   if (ratio !== null) {
     const upDay = last.close >= last.open;
     if (ratio >= 1.5) {
@@ -135,7 +137,28 @@ function volumeScore(bars: readonly Bar[]): ScoreComponent {
     else if (adv.down >= 7) { pts -= 5; why.push(`${adv.down}/10 phiên gần nhất giảm`); }
     else why.push(`10 phiên gần nhất: ${adv.up} tăng/${adv.down} giảm/${adv.flat} đứng`);
   }
-  return { key: 'volume', label: 'Khối lượng', points: pts, detail: why.join('; ') || 'thiếu dữ liệu' };
+  // Phân kỳ khối lượng-giá đa phiên: giá đi một hướng 10 phiên nhưng khối lượng 5 phiên gần
+  // suy giảm mạnh so với 5 phiên trước — đà đi thiếu lực tham gia. Khác với khối lượng một phiên
+  // ở trên: đây là XU HƯỚNG thanh khoản, không phải sự kiện đơn lẻ.
+  if (bars.length >= 30) {
+    const priceChg10 = ((closes[closes.length - 1] - closes[closes.length - 11]) / closes[closes.length - 11]) * 100;
+    const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
+    const recent5 = mean(vols.slice(-5));
+    const prior5 = mean(vols.slice(-10, -5));
+    if (prior5 > 0) {
+      const volTrend = recent5 / prior5;
+      if (priceChg10 > 3 && volTrend < 0.7) {
+        pts -= 4;
+        flags.push(`giá tăng ${fmt(priceChg10)}% trong 10 phiên nhưng khối lượng suy giảm còn ${fmt(volTrend, 1)}× — đà tăng thiếu lực tham gia, dễ chững lại hoặc đảo chiều khi hết đà`);
+        why.push('khối lượng suy giảm trong khi giá tăng — phân kỳ tham gia');
+      } else if (priceChg10 < -3 && volTrend < 0.7) {
+        notes.push(`giá giảm ${fmt(-priceChg10)}% trong 10 phiên nhưng khối lượng cạn dần (${fmt(volTrend, 1)}×) — lực bán yếu đi, nhịp giảm có thể sắp ngừng`);
+      } else if (priceChg10 > 3 && volTrend > 1.4) {
+        notes.push(`giá tăng ${fmt(priceChg10)}% kèm khối lượng mở rộng ${fmt(volTrend, 1)}× qua 10 phiên — đà tăng có dòng tiền thật ủng hộ`);
+      }
+    }
+  }
+  return { comp: { key: 'volume', label: 'Khối lượng', points: pts, detail: why.join('; ') || 'thiếu dữ liệu' }, flags, notes };
 }
 
 /** Điểm vị trí giá ±20: vùng đỉnh/đáy chu kỳ, hỗ trợ/kháng cự, sát biên trần/sàn */
@@ -265,7 +288,8 @@ export function scoreStock(input: SignalInput): { signal: StockSignal; bars: Bar
 
   const trend = trendScore(closes, macdRes);
   const momentum = momentumScore(closes, rsiNow);
-  const volume = volumeScore(bars);
+  const volumeRes = volumeScore(bars);
+  const volume = volumeRes.comp;
   const position = positionScore(input, closes, bb);
   const volatility = volatilityScore(closes, bars, bb);
   const foreign = foreignScore(input);
@@ -276,7 +300,7 @@ export function scoreStock(input: SignalInput): { signal: StockSignal; bars: Bar
   const score = Math.max(-100, Math.min(100, raw));
 
   const divergence = rsiDivergence(closes);
-  const dataNotes: string[] = [...volatility.notes];
+  const dataNotes: string[] = [...volatility.notes, ...volumeRes.notes];
   if (divergence.bullish) dataNotes.push(divergence.bullish);
   if (bars.length < 60) dataNotes.push(`chuỗi chỉ ${bars.length} nến — MA50/MA100 và vị trí 52 tuần thiếu tin cậy`);
   if (bars.length < 120) dataNotes.push('chuỗi ngắn hơn một vụ phân tích đầy đủ (~120 nến) — đọc điểm với thận trọng');
@@ -288,7 +312,7 @@ export function scoreStock(input: SignalInput): { signal: StockSignal; bars: Bar
       score,
       label: labelOf(score),
       components,
-      riskFlags: [...momentum.flags, ...position.flags, ...(divergence.bearish ? [divergence.bearish] : [])],
+      riskFlags: [...momentum.flags, ...position.flags, ...volumeRes.flags, ...(divergence.bearish ? [divergence.bearish] : [])],
       dataNotes,
     },
     bars,

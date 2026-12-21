@@ -537,3 +537,49 @@ test('levels: ATR cao hơn khi mã lắc mạnh — so được biến động g
   const aWild = analyzeStock('WILD', chartOf(mk(wild)), null)!;
   assert.ok(aWild.levels.atr14Pct! > aCalm.levels.atr14Pct!, `mã lắc mạnh ATR% phải cao hơn: ${aWild.levels.atr14Pct} vs ${aCalm.levels.atr14Pct}`);
 });
+
+// ── Phân kỳ khối lượng-giá đa phiên ──────────────────
+
+/** Chuỗi 60 nến: base phẳng 40 nến rồi 20 nến cuối theo kịch bản giá/volume riêng */
+function volPriceBars(pricePath: number[], volPath: number[], baseVol = 10000): Bar[] {
+  const head: Bar[] = Array.from({ length: 40 }, () => ({ open: 100, high: 101, low: 99, close: 100, volume: baseVol }));
+  const tail = pricePath.map((close, i) => ({ open: close * 0.998, high: close * 1.004, low: close * 0.994, close, volume: volPath[i] }));
+  return [...head, ...tail];
+}
+
+test('giá tăng 10 phiên mà khối lượng suy giảm mạnh: cờ phân kỳ tham gia + trừ điểm volume', () => {
+  // 20 nến cuối: giá leo 100 → 106 (10 phiên gần tăng ~4%), volume 10 phiên đầu đoạn 20000, 5 cuối chỉ 8000
+  const pricePath = Array.from({ length: 20 }, (_, i) => 100 + i * 0.35);
+  const volPath = [...Array.from({ length: 15 }, () => 20000), ...Array.from({ length: 5 }, () => 8000)];
+  const a = analyzeStock('ABC', chartOf(volPriceBars(pricePath, volPath)), null)!;
+  const flag = a.riskFlags.find((f) => f.includes('thiếu lực tham gia'));
+  assert.ok(flag, `phải có cờ phân kỳ tham gia: ${a.riskFlags.join(' | ')}`);
+  const vol = a.components.find((c) => c.key === 'volume')!;
+  assert.ok(vol.points < 0, `volume phải bị trừ điểm: ${vol.points}`);
+});
+
+test('giá giảm mà khối lượng cạn: note lực bán yếu — không phải cờ rủi ro', () => {
+  const pricePath = Array.from({ length: 20 }, (_, i) => 106 - i * 0.35);
+  const volPath = [...Array.from({ length: 15 }, () => 20000), ...Array.from({ length: 5 }, () => 8000)];
+  const a = analyzeStock('ABC', chartOf(volPriceBars(pricePath, volPath)), null)!;
+  const note = a.dataNotes.find((n) => n.includes('lực bán yếu'));
+  assert.ok(note, `phải có note: ${a.dataNotes.join(' | ')}`);
+  assert.equal(a.riskFlags.filter((f) => f.includes('lực bán yếu')).length, 0);
+});
+
+test('giá tăng kèm khối lượng mở rộng: note đà tăng có dòng tiền thật', () => {
+  const pricePath = Array.from({ length: 20 }, (_, i) => 100 + i * 0.35);
+  // 5 phiên cuối volume gấp đôi 5 phiên trước
+  const volPath = [...Array.from({ length: 10 }, () => 10000), ...Array.from({ length: 5 }, () => 10000), ...Array.from({ length: 5 }, () => 25000)];
+  const a = analyzeStock('ABC', chartOf(volPriceBars(pricePath, volPath)), null)!;
+  const note = a.dataNotes.find((n) => n.includes('dòng tiền thật'));
+  assert.ok(note, `phải có note xác nhận: ${a.dataNotes.join(' | ')}`);
+});
+
+test('giá đi ngang: không phân kỳ khối lượng-giá nào bắn ra', () => {
+  const pricePath = Array.from({ length: 20 }, () => 100);
+  const volPath = [...Array.from({ length: 15 }, () => 20000), ...Array.from({ length: 5 }, () => 8000)];
+  const a = analyzeStock('ABC', chartOf(volPriceBars(pricePath, volPath)), null)!;
+  assert.equal(a.riskFlags.filter((f) => f.includes('thiếu lực tham gia')).length, 0);
+  assert.equal(a.dataNotes.filter((n) => n.includes('lực bán yếu') || n.includes('dòng tiền thật')).length, 0);
+});
