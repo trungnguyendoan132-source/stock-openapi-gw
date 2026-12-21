@@ -486,10 +486,16 @@ export interface PortfolioScan {
 }
 
 /**
- * Quét danh mục: cờ tập trung, vị thế lỗ sâu, margin (ước từ tài sản vs tiền), T+2.
+ * Quét danh mục: cờ tập trung, vị thế lỗ sâu, margin, T+2.
  * scores: map mã → StockAnalysis đã phân tích riêng (route tự lặp gọi). Thiếu mã thì score null.
+ * opts.rights/loans: dữ liệu account-wide fetch kèm — quyền mua chưa đăng ký và cảnh báo margin
+ * là rủi ro mất tiền THẬT phải hiện ngay trong rà soát danh mục, không đợi agent gọi endpoint riêng.
  */
-export function scanPortfolio(balance: BalanceResult, scores: ReadonlyMap<string, StockAnalysis | null>): PortfolioScan {
+export function scanPortfolio(
+  balance: BalanceResult,
+  scores: ReadonlyMap<string, StockAnalysis | null>,
+  opts: { rights?: { warnings: string[]; pendingCount: number } | null; loans?: { warnings: string[]; totalRemainPrincipal: number | null } | null } = {},
+): PortfolioScan {
   const positions: PortfolioPositionScan[] = [];
   const flags: string[] = [];
   const noData: string[] = [];
@@ -522,13 +528,24 @@ export function scanPortfolio(balance: BalanceResult, scores: ReadonlyMap<string
   const losing = positions.filter((p) => (p.profitRate ?? 0) < -10).length;
   if (losing >= Math.ceil(positions.length / 2) && positions.length > 1) flags.push(`${losing}/${positions.length} vị thế lỗ trên 10% — danh mục đang thua thiệt lan rộng`);
 
+  // Rủi ro account-wide chảy vào rà soát danh mục — quyền mua bỏ quên và lãi phạt margin
+  // là mất tiền thật dù danh mục có đẹp đến đâu
+  for (const w of opts.rights?.warnings ?? []) flags.push(`[quyền] ${w}`);
+  for (const w of opts.loans?.warnings ?? []) flags.push(`[margin] ${w}`);
+  // Dư nợ margin THẬT thay ước tính khi có — con số chính xác từ khoản vay
+  if (opts.loans?.totalRemainPrincipal != null && opts.loans.totalRemainPrincipal > 0) {
+    flags.push(`dư nợ margin thật ${Math.round(opts.loans.totalRemainPrincipal).toLocaleString('vi-VN')}đ — rủi ro đòn bẩy: thị trường giảm sâu có thể bị force sell, xem /api/loans cho hạn trả`);
+  }
+
   // Ước tỉ trọng tiền: tài sản ước tính trừ giá trị cổ phiếu
   let cashWeightPct: number | null = null;
   const assets = balance.totals.estimatedAssets;
   if (assets !== null && assets > 0) {
     const cash = assets - totalEval;
     cashWeightPct = Math.round((cash / assets) * 1000) / 10;
-    if (cash < 0) flags.push(`giá trị cổ phiếu vượt tài sản ròng ước tính ${Math.abs(cash).toLocaleString('vi-VN')}đ — đang dùng margin, rủi ro đòn bẩy`);
+    // Ước tính chỉ khi CHƯA có dư nợ thật từ loans — có số thật rồi thì ước tính là nhiễu trùng lặp
+    const hasExactDebt = opts.loans?.totalRemainPrincipal != null && opts.loans.totalRemainPrincipal > 0;
+    if (cash < 0 && !hasExactDebt) flags.push(`giá trị cổ phiếu vượt tài sản ròng ước tính ${Math.abs(cash).toLocaleString('vi-VN')}đ — đang dùng margin, rủi ro đòn bẩy`);
     else if (cashWeightPct < 10) flags.push(`tiền mặt chỉ còn ${cashWeightPct.toFixed(0)}% tài sản — gần full margin/full cổ, không còn dư địa mua khi thị trường chỉnh`);
   }
 

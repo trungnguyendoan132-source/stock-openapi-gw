@@ -684,3 +684,58 @@ test('chuỗi sạch trong biên sàn → không có cảnh báo méo', async ()
   const notes = body.dataNotes as string[];
   assert.ok(!notes.some((n) => n.includes('MÉO CHUỖI GIÁ')), 'uptrend đều không được báo méo');
 });
+
+test('portfolio scan: quyền mua chưa đăng ký và dư nợ margin thật chảy vào cờ danh mục', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/balances`, { body: { stock: { totalCash: 10_000_000, availableCash: 10_000_000 } } });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/positions`, {
+    body: { positions: [{ symbol: 'HPG', accumulateQuantity: 1000, tradeQuantity: 1000, costPrice: 24000, marketPrice: 25000 }] },
+  });
+  fake.stub('/price/ohlc', { body: udf(Array.from({ length: 150 }, (_, i) => 20 + i * 0.1)) });
+  // rights: quyền mua HPG pending chưa đăng ký hết — rủi ro mất tiền thật
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/corporate-action-history`, {
+    body: {
+      accountNo: '0001',
+      data: {
+        rightsOffering: [{
+          id: 1, symbol: 'HPG', caStatus: 'pending', recordDate: '2026-01-10', processDate: '2026-01-20',
+          holdingQuantity: 1000, ratio: '2/1', rightPrice: 15000, rightsQuantity: 500, registeredQuantity: 0,
+        }],
+      },
+    },
+  });
+  // loans: dư nợ thật 30tr + khoản sắp đáo hạn
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/loans`, {
+    body: {
+      loans: [{
+        symbol: 'HPG', principal: 30_000_000, remainPrincipal: 30_000_000, remainInterest: 200_000,
+        interestRate: 0.115, overdueInterestRate: 0.18, disbursementDate: '2025-12-01', dueDate: '2026-03-01',
+      }],
+    },
+  });
+  const r = await get('/api/analyze/portfolio');
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const flags = ((await r.json()) as Record<string, unknown>).portfolioFlags as string[];
+  assert.ok(flags.some((f) => f.includes('[quyền]')), `cờ quyền mua phải hiện: ${JSON.stringify(flags)}`);
+  assert.ok(flags.some((f) => f.includes('dư nợ margin thật 30.000.000')), `dư nợ thật phải hiện: ${JSON.stringify(flags)}`);
+  // ước tính margin cũ KHÔNG được trùng lặp khi đã có số thật
+  assert.ok(!flags.some((f) => f.includes('ước tính')), 'không trùng cờ ước tính khi có số thật');
+});
+
+test('portfolio scan: rights/loans lỗi vẫn quét bình thường — best-effort', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/balances`, { body: { stock: { totalCash: 10_000_000, availableCash: 10_000_000 } } });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/positions`, {
+    body: { positions: [{ symbol: 'HPG', accumulateQuantity: 1000, tradeQuantity: 1000, costPrice: 24000, marketPrice: 25000 }] },
+  });
+  fake.stub('/price/ohlc', { body: udf(Array.from({ length: 150 }, (_, i) => 20 + i * 0.1)) });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/corporate-action-history`, { status: 500, body: {} });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/loans`, { status: 500, body: {} });
+  const r = await get('/api/analyze/portfolio');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.ok(Array.isArray(body.portfolioFlags), 'vẫn có cờ danh mục');
+  assert.ok(Array.isArray(body.positions) && (body.positions as unknown[]).length === 1);
+});

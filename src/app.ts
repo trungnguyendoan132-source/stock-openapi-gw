@@ -620,7 +620,13 @@ export function createApp(deps: Deps) {
     const balanceOp = opOf(c, 'analyze', 'balance');
     requirePermission(c.get('user'), 'balance');
     const balance = stockNames.learnFrom(await balanceOp(ctx(c)));
-    const live = (await liveSessionOf(c)) ?? {};
+    // Quyền + margin account-wide (best-effort song song): rủi ro mất tiền thật phải hiện trong rà soát
+    const [live0, rights, loans] = await Promise.all([
+      liveSessionOf(c),
+      attempt(() => opOf(c, 'analyze', 'corporateActions')(ctx(c))) as Promise<{ warnings: string[]; pendingCount: number } | null>,
+      attempt(() => opOf(c, 'analyze', 'loans')(ctx(c))) as Promise<{ warnings: string[]; totalRemainPrincipal: number | null } | null>,
+    ]);
+    const live = live0 ?? {};
     // Chỉ số chuẩn THEO SÀN của từng mã: danh mục thường một hai sàn nên fetch song song
     // tối đa 3 chỉ số (VNINDEX/HNXINDEX/UPCOM) thay vì một lần nhưng sai chuẩn cho mã HNX/UPCOM.
     const needed = [...new Set(balance.holdings.slice(0, 10).map((h) => benchmarkIndexOf(searchListing(h.code)?.exchange)))];
@@ -650,7 +656,7 @@ export function createApp(deps: Deps) {
         scores.set(h.code, null);
       }
     }));
-    return c.json(scanPortfolio(balance, scores));
+    return c.json(scanPortfolio(balance, scores, { rights, loans }));
   });
 
   api.get('/balance', async (c) => {
