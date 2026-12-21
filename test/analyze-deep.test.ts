@@ -650,3 +650,61 @@ test('marketComparison: đếm vị thế yếu hơn VNINDEX, cờ danh mục b�
   assert.ok(flag, `2/3 yếu hơn thị trường phải thành cờ: ${scan.portfolioFlags.join(' | ')}`);
   assert.match(flag, /2\/3 vị thế/);
 });
+
+// ── Beta + tương quan vs VNINDEX ─────────────────────
+
+/** Chuỗi đóng cửa theo seed biên độ ngày biến thiên — deterministic không random */
+function seriesFromMoves(start: number, moves: number[]): { date: string; close: number }[] {
+  const out: { date: string; close: number }[] = [];
+  let price = start;
+  for (let i = 0; i <= moves.length; i++) {
+    const day = i + 1;
+    out.push({ date: `20250${Math.floor((day - 1) / 28) + 1}${String(((day - 1) % 28) + 1).padStart(2, '0')}`, close: price });
+    if (i < moves.length) price = price * (1 + moves[i] / 100);
+  }
+  return out;
+}
+
+test('beta ~2 khi mã biên độ gấp đôi chỉ số cùng hướng mỗi ngày', async () => {
+  const { relativeStrength } = await import('../src/analyze/relative.ts');
+  // 40 phiên: chỉ số biên độ +1/-0.8/+1.2... còn mã gấp đôi
+  const indexMoves = Array.from({ length: 39 }, (_, i) => [1, -0.8, 1.2, -0.5, 0.7][i % 5]);
+  const stockMoves = indexMoves.map((m) => m * 2);
+  const index = seriesFromMoves(1200, indexMoves);
+  const stock = seriesFromMoves(100, stockMoves);
+  const r = relativeStrength(stock, index);
+  assert.ok(r.beta60 !== null, 'phải tính được beta');
+  assert.ok(Math.abs(r.beta60! - 2) < 0.15, `beta phải xấp xỉ 2: ${r.beta60}`);
+  assert.ok(r.correlation60! > 0.95, `cùng hướng mỗi ngày thì tương quan gần 1: ${r.correlation60}`);
+  const note = r.notes.find((n) => n.includes('dao động mạnh hơn thị trường'));
+  assert.ok(note, 'beta cao phải có giải thích');
+});
+
+test('beta âm khi mã đi ngược chỉ số', async () => {
+  const { relativeStrength } = await import('../src/analyze/relative.ts');
+  const indexMoves = Array.from({ length: 39 }, (_, i) => [1, -0.8, 1.2, -0.5, 0.7][i % 5]);
+  const stockMoves = indexMoves.map((m) => -m * 0.8);
+  const index = seriesFromMoves(1200, indexMoves);
+  const stock = seriesFromMoves(100, stockMoves);
+  const r = relativeStrength(stock, index);
+  assert.ok(r.beta60 !== null && r.beta60 < 0, `beta âm: ${r.beta60}`);
+  assert.ok(r.notes.some((n) => n.includes('NGƯỢC thị trường')), 'beta âm có cảnh báo riêng');
+});
+
+test('beta null khi chuỗi khớp ngày quá ngắn', async () => {
+  const { relativeStrength } = await import('../src/analyze/relative.ts');
+  const moves = Array.from({ length: 10 }, (_, i) => [1, -0.8][i % 2]);
+  const r = relativeStrength(seriesFromMoves(100, moves), seriesFromMoves(1200, moves));
+  assert.equal(r.beta60, null);
+});
+
+test('chuỗi tuyến tính (variance returns = 0): beta null không crash', async () => {
+  const { relativeStrength } = await import('../src/analyze/relative.ts');
+  // tăng đều tuyệt đối mỗi ngày → returns gần như hằng số → variance ~0
+  const steady = Array.from({ length: 45 }, (_, i) => ({ date: `202501${String(i + 1).padStart(2, '0')}`, close: 100 + i * 2 }));
+  const steadyIdx = steady.map((d) => ({ date: d.date, close: d.close * 12 }));
+  const r = relativeStrength(steady, steadyIdx);
+  // không crash; beta null hoặc có giá trị nhưng correlation NaN không bao giờ xuất hiện
+  assert.ok(r.beta60 === null || Number.isFinite(r.beta60), 'không NaN');
+  assert.ok(r.correlation60 === null || Number.isFinite(r.correlation60), 'không NaN');
+});

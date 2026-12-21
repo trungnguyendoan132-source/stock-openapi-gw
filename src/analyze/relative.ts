@@ -14,6 +14,11 @@ export interface RelativeStrength {
   /** Biên độ tuyệt đối của mã các kỳ tương ứng (để agent trình bày ngữ cảnh) */
   stockRet20: number | null;
   indexRet20: number | null;
+  /** Beta ước từ returns ngày các phiên khớp ngày (tối đa 60, tối thiểu 30 điểm): beta 1.4 nghĩa là
+   * thị trường biên độ 1% thì mã thường biên độ 1.4%. null khi thiếu dữ liệu hoặc chỉ số không biến động. */
+  beta60: number | null;
+  /** Tương quan Pearson returns ngày với chỉ số (0..1 quen thuộc; thấp = mã đi nhịp riêng theo sự kiện) */
+  correlation60: number | null;
   /** Số phiên khớp ngày được giữa hai chuỗi — nhỏ thì độ tin cậy thấp */
   alignedDays: number;
   /** Kết luận một câu tiếng Việt theo ngưỡng ±2% trên kỳ 20 phiên */
@@ -87,8 +92,58 @@ export function relativeStrength(
   }
   if (common.length < 30) notes.push(`chỉ khớp được ${common.length} ngày giao dịch giữa hai chuỗi — số liệu tương đối độ tin cậy thấp`);
 
+  // Beta + tương quan trên returns ngày của các phiên khớp ngày (tối đa 60 phiên gần nhất)
+  let beta60: number | null = null;
+  let correlation60: number | null = null;
+  {
+    const windowDates = common.slice(-61); // 61 close → 60 returns
+    if (windowDates.length >= 31) {
+      const sCloses = windowDates.map((d) => stockByDate.get(d)!);
+      const iCloses = windowDates.map((d) => indexByDate.get(d)!);
+      const rets = (cs: number[]): number[] => {
+        const out: number[] = [];
+        for (let k = 1; k < cs.length; k++) {
+          if (cs[k - 1] > 0) out.push((cs[k] - cs[k - 1]) / cs[k - 1]);
+        }
+        return out;
+      };
+      const sr = rets(sCloses);
+      const ir = rets(iCloses);
+      const n = Math.min(sr.length, ir.length);
+      if (n >= 30) {
+        const s = sr.slice(-n);
+        const ii = ir.slice(-n);
+        const mean = (xs: number[]) => xs.reduce((a2, x) => a2 + x, 0) / xs.length;
+        const ms = mean(s);
+        const mi = mean(ii);
+        let cov = 0;
+        let varI = 0;
+        let varS = 0;
+        for (let k = 0; k < n; k++) {
+          cov += (s[k] - ms) * (ii[k] - mi);
+          varI += (ii[k] - mi) ** 2;
+          varS += (s[k] - ms) ** 2;
+        }
+        if (varI > 0) {
+          beta60 = round2(cov / varI);
+          if (varS > 0) correlation60 = round2(cov / Math.sqrt(varS * varI));
+        }
+      }
+    }
+  }
+  if (beta60 !== null) {
+    if (beta60 >= 1.3) notes.push(`beta ${beta60} — mã dao động mạnh hơn thị trường: VNINDEX biên độ 1% thì mã này thường ~${beta60}%, cả lên lẫn xuống`);
+    else if (beta60 <= 0.7 && beta60 >= 0) notes.push(`beta ${beta60} — mã phòng thủ hơn thị trường: biên độ thường chỉ bằng ${beta60} lần biên độ chỉ số`);
+    else if (beta60 < 0) notes.push(`beta âm (${beta60}) — mã hay đi NGƯỢC thị trường trong chuỗi: hiếm và thường do sự kiện riêng, không nên kỳ vọng bền`);
+  }
+  if (correlation60 !== null && correlation60 < 0.3 && correlation60 >= 0) {
+    notes.push(`tương quan với VNINDEX chỉ ${correlation60} — mã đi theo nhịp riêng (sự kiện/ngành), phân tích thị trường chung ít áp dụng được cho mã này`);
+  }
+
   return {
     diff5, diff20, diff60, stockRet20, indexRet20,
+    beta60,
+    correlation60,
     alignedDays: common.length,
     verdict,
     notes,
