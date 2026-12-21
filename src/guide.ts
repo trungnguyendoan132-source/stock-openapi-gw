@@ -103,7 +103,7 @@ Combined key chứa api_key/api_secret DNSE của user. Chỉ dùng trên agent 
 - Lệnh chỉ theo trình tự xem trước → user duyệt → --confirm. Xin duyệt từng lần, đừng đặt "luôn cho phép".
 - Mua/bán mà user không nói số lượng thì bắt buộc hỏi trước khi xem trước.
   Đừng đoán số lượng hay mặc định kiểu 100. Nói "toàn bộ", "một nửa" thì tính từ balance/cash rồi trình bày con số xin xác nhận.
-  Lô chẵn TTCK Việt Nam là 100 cổ phiếu — khuyến nghị số lượng tròn trăm; lô lẻ khớp được trong phiên liên tục nhưng kém thanh khoản.
+  Lô chẵn TTCK Việt Nam là 100 cổ phiếu — khuyến nghị số lượng tròn trăm; lô lẻ (không chẵn 100) chỉ khớp bằng lệnh LO trong phiên liên tục, server trung gian chặn market/ato/atc lô lẻ bằng 400.
 - Mua/bán mà user không nói kiểu lệnh (thị giá hay giới hạn) thì bắt buộc hỏi trước khi xem trước.
   Nói giá là giới hạn (LO). Không nói giá đừng mặc định thị giá (MP).
   Giới hạn thì xin cả giá — đừng đoán theo giá hiện tại. Giá là đồng nguyên (ví dụ 27500 = 27.500đ), không phải nghìn đồng.
@@ -202,6 +202,7 @@ Dùng khi user hỏi "mua bao nhiêu cổ" — hỏi user chấp nhận mất ba
 Mã chứng khoán Việt Nam viết HOA: HPG, VNM, FPT… Giá trong kết quả là đồng nguyên (27500 = 27.500đ — cẩn thận: nhiều nguồn khác dùng nghìn đồng).
 Biên độ trần/sàn theo sàn: HOSE ±7%, HNX ±10%, UPCOM ±15% (tham chiếu là giá đóng cửa phiên trước).
 Bước giá lệnh LO: HOSE 10đ (dưới 10.000đ), 50đ (10.000–49.950đ), 100đ (từ 50.000đ); HNX/UPCOM 100đ mọi giá — server trung gian kiểm trước khi gửi, giá lẻ bước bị 400 kèm giá hợp lệ gần nhất.
+UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. Lô lẻ (không chẵn 100 cp) chỉ khớp LO phiên liên tục. Server trung gian chặn trước cả hai trường hợp bằng 400 nêu rõ cách đặt lại.
 
 ### Phiên giao dịch (giờ Việt Nam, UTC+7)
 - HOSE: ATO 9:00~9:15 (khớp định kỳ mở cửa), liên tục 9:15~11:30, nghỉ trưa, liên tục 13:00~14:30, ATC 14:30~14:45 (khớp định kỳ đóng cửa).
@@ -225,11 +226,13 @@ python3 stock_openapi_gw.py available HPG buy 25000      sức mua tối đa ở
 
 Loại lệnh (type):
 - limit (LO): giới hạn, cần giá đồng nguyên. Được dùng mọi phiên.
-- market (MP): thị giá, không giá. Chỉ phiên khớp liên tục, chỉ HOSE (HNX/UPCOM server tự chuyển tương đương MTL/MAK nếu DNSE hỗ trợ — xem message xem trước).
+- market: thị giá (DNSE dùng MTL), không giá. Chỉ phiên khớp liên tục, chỉ HOSE/HNX — UPCOM không có lệnh thị giá, market trên mã UPCOM bị 400 ngay.
 - ato: khớp giá mở cửa (9:00~9:15 HOSE). Không giá.
 - atc: khớp giá đóng cửa (14:30~14:45). Không giá.
 
 Xem trước lệnh trả "message" mô tả — hiện nguyên văn cho user xin duyệt. Cùng một lệnh gửi lại trong 10 giây bị 409 chặn (không tới DNSE).
+Xem trước cũng kiểm lệnh sớm: lỗi sàn/bước giá/biên trần-sàn là 400 ngay ở xem trước (không phải đợi confirm) — sửa lệnh rồi mới hỏi user.
+Trường "limits" trong xem trước: {ceiling, floor, reference} — giá trần/sàn/tham chiếu hôm nay của mã (đồng). Dùng giải thích cho user lệnh đặt còn bao nhiêu dư địa, đặc biệt lệnh thị giá có thể khớp tới trần/sàn.
 Gửi --confirm xong server chờ khớp tối đa --wait giây (mặc định 20, 0~45) rồi đáp kèm "fill". Khớp hết thì đáp ngay.
 Đây chỉ là chờ trong một request — KHÔNG phải thông báo đẩy. Ngoài ra không có cơ chế realtime.
 

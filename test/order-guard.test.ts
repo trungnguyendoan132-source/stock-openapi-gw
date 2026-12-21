@@ -858,7 +858,10 @@ test('preview/kết quả lệnh DNSE mang broker dnse/DNSE sau các ô khác; c
 
   const previewBody = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
   assert.equal(previewBody.status, 200);
-  assert.deepEqual(Object.keys(previewBody.body), ['preview', 'order', 'typeName', 'message', 'sessionNote', 'broker', 'brokerName']);
+  assert.deepEqual(Object.keys(previewBody.body), ['preview', 'order', 'typeName', 'message', 'limits', 'sessionNote', 'broker', 'brokerName']);
+  assert.equal(typeof previewBody.body.limits.ceiling, 'number', 'xem trước mang biên trần/sàn/tham chiếu cho agent tham khảo');
+  assert.equal(typeof previewBody.body.limits.floor, 'number');
+  assert.equal(typeof previewBody.body.limits.reference, 'number');
   assert.equal(previewBody.body.typeName, 'thị giá (MP)');
   assert.equal(previewBody.body.broker, 'dnse');
   assert.equal(previewBody.body.brokerName, 'DNSE');

@@ -11,7 +11,7 @@ import { signalHistory } from '../src/analyze/backtest.ts';
 import { sessionContext, orderSessionNote } from '../src/analyze/session.ts';
 import { positionSize, SizeInputError } from '../src/analyze/sizing.ts';
 import { resampleWeekly, analyzeStock, scanPortfolio } from '../src/analyze/index.ts';
-import { tickStep, tickViolation } from '../src/brokers/dnse/orders.ts';
+import { tickStep, tickViolation, orderTypeViolation } from '../src/brokers/dnse/orders.ts';
 import { scoreStock } from '../src/analyze/signals.ts';
 import type { Bar } from '../src/analyze/indicators.ts';
 
@@ -238,6 +238,28 @@ test('tickViolation: HPG (HOSE) giá lẻ bước 50 thì lỗi kèm giá gợi 
   assert.equal(tickViolation('HPG', 9110), null, 'dưới 10k: bước 10, 9110 chia hết 10');
   assert.notEqual(tickViolation('HPG', 9103), null, 'dưới 10k: 9103 lẻ bước 10');
   assert.equal(tickViolation('MÃKHÔNGCÓ', 12345), null, 'mã lạ không kiểm — DNSE kiểm cuối');
+});
+
+test('orderTypeViolation: UPCOM chỉ nhận LO', () => {
+  // A32 trong danh mục nhúng là UPCOM
+  const v = orderTypeViolation('A32', 'market', 100);
+  assert.ok(v !== null, 'A32 market phải bị chặn');
+  assert.ok(v!.includes('UPCOM'), v!);
+  assert.ok(v!.includes('LO'), v!);
+  assert.equal(orderTypeViolation('A32', 'limit', 100), null, 'A32 limit thì qua');
+  assert.equal(orderTypeViolation('A32', 'ato', 100) !== null, true, 'A32 ato cũng chặn');
+});
+
+test('orderTypeViolation: lô lẻ chỉ khớp LO, lô chẵn không hạn chế', () => {
+  // HPG là HOSE
+  const v = orderTypeViolation('HPG', 'market', 150);
+  assert.ok(v !== null, 'HPG 150cp market phải bị chặn');
+  assert.ok(v!.includes('lô lẻ') || v!.includes('lô 100'), v!);
+  assert.equal(orderTypeViolation('HPG', 'limit', 150), null, 'lô lẻ với LO thì qua');
+  assert.equal(orderTypeViolation('HPG', 'market', 100), null, 'lô chẵn market qua');
+  assert.equal(orderTypeViolation('HPG', 'atc', 200), null, 'lô chẵn atc qua');
+  assert.equal(orderTypeViolation('MÃKHÔNGCÓ', 'market', 100), null, 'mã lạ lô chẵn thì qua');
+  assert.notEqual(orderTypeViolation('MÃKHÔNGCÓ', 'market', 50), null, 'mã lạ vẫn chặn lô lẻ market (quy tắc chung)');
 });
 
 // ── Resample tuần ───────────────────────────────────

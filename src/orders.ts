@@ -194,6 +194,9 @@ export async function placeOrder<C>(
   };
   if (!order.confirm) {
     const sessionNote = orderSessionNote();
+    // Kiểm tra sớm ở xem trước (nếu broker hỗ trợ): lỗi rõ ràng (sàn/bước giá/biên) là 400 ngay,
+    // agent sửa trước khi hỏi user thay vì sau khi user đã duyệt
+    const limits = port.ops.validateOrder ? await port.ops.validateOrder(ctx, side, order) : null;
     return {
       status: 200 as const,
       body: {
@@ -201,6 +204,7 @@ export async function placeOrder<C>(
         order: summary,
         typeName: ORDER_TYPE_INFO[order.type].name,
         message: previewMessage(port),
+        ...(limits ? { limits } : {}),
         sessionNote,
         ...brokerOf(port),
       },

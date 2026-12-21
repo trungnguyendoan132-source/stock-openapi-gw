@@ -69,6 +69,12 @@ export interface Ops<C = unknown> {
   available: (ctx: OpCtx<C>, q: AvailableQuery) => Promise<AvailableResult>;
   /** Session mua/bán của công ty. Xem trước/chống trùng/ghi log/gửi một lần là placeOrder của src/orders.ts */
   beginOrder: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<OrderSession>;
+  /**
+   * Kiểm tra lệnh sớm ở bước xem trước (tùy chọn). Ném InputError khi vi phạm rõ ràng (sàn/bước giá/biên).
+   * Trả biên trần/sàn/tham chiếu hôm nay khi đọc được (đồng) — đưa vào câu trả lời xem trước cho agent tham khảo.
+   * Lỗi mạng khi tra biên KHÔNG được ném: trả null phần biên, lệnh vẫn xem trước được (confirm sẽ kiểm lại).
+   */
+  validateOrder?: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null>;
   /** body: body request nguyên văn. Đọc rồi chỉ trả mô tả (gửi là runPrepared của src/orders.ts) */
   amendOrder: (ctx: OpCtx<C>, action: AmendAction, body: unknown) => PreparedOrder | Promise<PreparedOrder>;
   /** Trading token còn hạn không */

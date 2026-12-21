@@ -179,6 +179,65 @@ test('loại lệnh DNSE không hỗ trợ bị 400 trước khi gửi', async (
   assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0, 'không lệnh nào tới DNSE');
 });
 
+test('lỗi validation bị 400 ngay từ bước xem trước (không cần confirm)', async () => {
+  const { post, fake } = setup();
+  // không cần OTP — validation chạy trước mọi thao tác gửi
+  const r = await post('/api/orders/buy', { code: 'A32', qty: 100, type: 'market' });
+  assert.equal(r.status, 400, 'xem trước UPCOM market cũng 400 ngay');
+  const r2 = await post('/api/orders/buy', { code: 'HPG', qty: 150, type: 'market' });
+  assert.equal(r2.status, 400, 'xem trước lô lẻ market cũng 400 ngay');
+  assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0);
+});
+
+test('xem trước lệnh hợp lệ mang limits (trần/sàn/tham chiếu) cho agent tham khảo', async () => {
+  const { post } = setup();
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
+  assert.equal(r.status, 200);
+  const body: any = await r.json();
+  assert.ok(body.limits, 'có limits');
+  assert.equal(typeof body.limits.ceiling, 'number');
+  assert.equal(typeof body.limits.floor, 'number');
+  assert.equal(typeof body.limits.reference, 'number');
+  // biên fixture: ref 25.000, trần ~26.750, sàn ~23.250
+  assert.ok(body.limits.ceiling > body.limits.reference && body.limits.reference > body.limits.floor, JSON.stringify(body.limits));
+});
+
+test('UPCOM chỉ nhận LO: market/ato bị chặn trước khi gửi, limit thì qua', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  // A32 là mã UPCOM trong danh mục nhúng
+  for (const type of ['market', 'ato', 'atc']) {
+    const r = await post('/api/orders/buy', { code: 'A32', qty: 100, type, confirm: true });
+    assert.equal(r.status, 400, `${type}: ${r.status}`);
+    const body: any = await r.json();
+    assert.match(body.error, /UPCOM/, `${type}: ${body.error}`);
+  }
+  assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0, 'không lệnh nào tới DNSE');
+});
+
+test('lô lẻ chỉ khớp LO: market qty 150 bị chặn, limit qty 150 thì qua', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 150, type: 'market', confirm: true });
+  assert.equal(r.status, 400);
+  assert.match((await r.json() as { error: string }).error, /lô/);
+  assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0);
+  // lô lẻ với LO trong biên thì qua
+  const ok = await post('/api/orders/buy', { code: 'HPG', qty: 150, type: 'limit', price: 25500, confirm: true, waitSec: 0 });
+  assert.equal(ok.status, 200, JSON.stringify(await ok.json()));
+});
+
+test('sửa lệnh: giá mới lẻ bước giá bị chặn trước khi gửi', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  fake.stub(`${ORDERS}/777`, { body: vnOrderRow('777', 'HPG', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100, price: 25000 }) });
+  // HPG giá vùng 25k: bước 50đ — 25.530 lẻ bước
+  const r = await post('/api/orders/modify', { orderNo: '777', code: 'HPG', qty: 100, price: 25530, confirm: true });
+  assert.equal(r.status, 400);
+  assert.match((await r.json() as { error: string }).error, /bước giá 50/);
+  assert.ok(!fake.calls.some((c) => c.url.includes('/orders/777') && JSON.stringify(c.body).includes('25530')), 'PUT sửa không tới DNSE');
+});
+
 test('giá LO ngoài biên trần/sàn bị chặn trước khi gửi, thông điệp nêu biên', async () => {
   const { post, otp, fake } = setup();
   await otp();
@@ -268,11 +327,11 @@ test('lệnh mua/bán không confirm là preview, không gì tới DNSE', async 
   assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0);
 });
 
-test('lô lẻ không bị cấm (39 cp vẫn đi — DNSE kiểm cuối), qty < 1 bị 400', async () => {
+test('lô lẻ với LO vẫn đi (39 cp — đúng quy định sàn), qty < 1 bị 400', async () => {
   const { post, otp, fake } = setup();
   await otp();
-  const odd = await post('/api/orders/buy', { code: 'HPG', qty: 39, type: 'market', confirm: true, waitSeconds: 0 });
-  assert.equal(odd.status, 200, 'lô lẻ không bị relay cấm');
+  const odd = await post('/api/orders/buy', { code: 'HPG', qty: 39, type: 'limit', price: 25500, confirm: true, waitSec: 0 });
+  assert.equal(odd.status, 200, 'lô lẻ LO không bị relay cấm: ' + JSON.stringify(await odd.json()));
   const placed = fake.apiCalls().find((c) => c.body.symbol === 'HPG')!;
   assert.equal(placed.body.quantity, 39);
   assert.equal((await post('/api/orders/buy', { code: 'HPG', qty: 0, type: 'market', confirm: true })).status, 400);

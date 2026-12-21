@@ -17,7 +17,7 @@ import {
   indexChart, indexInfo, orderbook, parseIndexCode, searchStocks, stockChart, stockInfo, stockInvestors, stockProfile, type MarketCtx,
 } from './market.ts';
 import { ACCOUNT_NO, decodeKeyPart, DNSE_KEY_FORMAT_MESSAGE, dnseOnboarding } from './onboarding.ts';
-import { amendOrder, beginOrder, makeLoanPackagePicker, type DnseFillTiming } from './orders.ts';
+import { amendOrder, beginOrder, makeLoanPackagePicker, validateDnseOrder, type DnseFillTiming } from './orders.ts';
 
 export { DNSE_KEY_FORMAT_MESSAGE } from './onboarding.ts';
 
@@ -134,6 +134,7 @@ export function dnseBroker(deps: DnseBrokerDeps): Broker<DnseCreds> {
       },
       available: (ctx, q) => available(m(ctx), q, makeLoanPackagePicker(m(ctx), loanCache)),
       beginOrder: (ctx, side, order) => beginOrder(m(ctx), side, order, fillTiming, makeLoanPackagePicker(m(ctx), loanCache)),
+      validateOrder: (ctx, side, order) => validateDnseOrder(m(ctx), side, order),
       amendOrder: (ctx, action, body) => amendOrder(m(ctx), action, body),
     },
     ...dnseOnboarding(client),

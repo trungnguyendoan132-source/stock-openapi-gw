@@ -41,7 +41,7 @@ export const FEATURE_OPS: Record<Feature, readonly (keyof Ops)[]> = {
   history: ['orderHistory'],
   orders: ['openOrders', 'filledOrders', 'fillsOn', 'orderStatus'],
   available: ['available'],
-  order: ['beginOrder'],
+  order: ['beginOrder', 'validateOrder'],
   amend: ['amendOrder'],
   otp: ['otpStatus', 'otpRequestEmail', 'otpVerify', 'otpSmartHandoff'],
 };

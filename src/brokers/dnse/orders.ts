@@ -6,7 +6,7 @@
  * Khác biệt TTCK Việt Nam xử lý ở đây:
  * - orderType theo spec DNSE: LO (limit), MTL (market), ATO, ATC. HOSE/HNX hỗ trợ; UPCOM chỉ LO.
  * - Giá phải trong biên trần/sàn (kiểm tra trước bằng secdef — tiết kiệm một vòng lỗi cho agent).
- * - Khối lượng bội số 100 là lô chẵn; lô lẻ vẫn khớp phiên liên tục — không cấm, DNSE kiểm cuối.
+ * - UPCOM chỉ LO; lô lẻ (không chẵn 100) chỉ khớp LO phiên liên tục — chặn trước bằng danh mục nhúng.
  * - loanPackageId bắt buộc: tự chọn gói tiền mặt, user có thể ghi đè bằng loanPackageId trong body.
  */
 
@@ -45,13 +45,17 @@ const ended = (s: { status: string; remainingQty: number | null }) =>
   s.status === 'filled' || s.status === 'rejected' || s.status === 'canceled' || (s.status === 'partial' && s.remainingQty === 0);
 
 /** Biên giá trong ngày của mã (secdef, đơn vị đồng). Lỗi secdef thì bỏ qua kiểm tra — DNSE vẫn kiểm cuối */
-async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | null; floor: number | null }> {
+async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | null; floor: number | null; reference: number | null }> {
   try {
     const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/price/${symbol}/secdef`, query: { boardId: 'G1' } });
     const row = asRow(Array.isArray(r) ? r[0] : r);
-    return { ceiling: vnd(numOf(row, 'ceilingPrice', 'ceiling')), floor: vnd(numOf(row, 'floorPrice', 'floor')) };
+    return {
+      ceiling: vnd(numOf(row, 'ceilingPrice', 'ceiling')),
+      floor: vnd(numOf(row, 'floorPrice', 'floor')),
+      reference: vnd(numOf(row, 'basicPrice', 'referencePrice', 'reference')),
+    };
   } catch {
-    return { ceiling: null, floor: null };
+    return { ceiling: null, floor: null, reference: null };
   }
 }
 
@@ -81,6 +85,24 @@ export function tickViolation(code: string, price: number): string | null {
   return `Giá ${price.toLocaleString('vi-VN')}đ không chẵn bước giá ${step}đ của sàn ${listed.exchange} — giá hợp lệ gần nhất: ${lo.toLocaleString('vi-VN')}đ hoặc ${hi.toLocaleString('vi-VN')}đ. Không gửi lệnh.`;
 }
 
+/**
+ * Quy tắc loại lệnh theo sàn và khối lượng (quy định giao dịch HOSE/HNX/UPCOM):
+ * - UPCOM chỉ khớp lệnh LO — không có MP/MTL/ATO/ATC.
+ * - Khối lượng không chẵn lô 100 (lô lẻ) chỉ khớp LO trong phiên liên tục — MP/ATO/ATC bắt buộc chẵn lô.
+ * Mã không có trong danh mục nhúng thì bỏ qua phần sàn — DNSE kiểm cuối.
+ * Trả thông điệp lỗi, null khi hợp lệ.
+ */
+export function orderTypeViolation(code: string, type: string, qty: number): string | null {
+  const listed = searchListing(code);
+  if (listed && listed.exchange === 'UPCOM' && type !== 'limit') {
+    return `${code} thuộc sàn UPCOM — UPCOM chỉ khớp lệnh giới hạn (LO), không có lệnh thị giá/ATO/ATC. Đặt lại với "type": "limit" kèm price. Không gửi lệnh.`;
+  }
+  if (qty % 100 !== 0 && type !== 'limit') {
+    return `Khối lượng ${qty} cp không chẵn lô 100 — lô lẻ chỉ khớp bằng lệnh giới hạn (LO) trong phiên liên tục. Đặt lại với "type": "limit" kèm price, hoặc làm tròn khối lượng về bội số 100. Không gửi lệnh.`;
+  }
+  return null;
+}
+
 /** Gói vay cho lệnh: cache theo user+mã trong phiên (gói ít khi đổi). Cho phép body ghi đè */
 export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, number | null>) {
   return async (_ctx: Ctx, symbol: string): Promise<number | null> => {
@@ -98,6 +120,29 @@ export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, number | null
   };
 }
 
+/**
+ * Kiểm tra lệnh sớm cho bước xem trước (Ops.validateOrder): quy tắc sàn/lô, bước giá, biên trần/sàn.
+ * Trả biên đọc được từ secdef để xem trước hiển thị; secdef lỗi thì null — không chặn xem trước vì lỗi mạng.
+ */
+export async function validateDnseOrder(ctx: Ctx, _side: 'buy' | 'sell', order: OrderInput): Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null> {
+  const typeErr = orderTypeViolation(order.code, order.type, order.qty);
+  if (typeErr) throw new InputError(typeErr);
+  let band: { ceiling: number | null; floor: number | null; reference: number | null } | null = null;
+  if (order.type === 'limit' && isPrice(order.price)) {
+    band = await priceBand(ctx, order.code);
+    if (band.ceiling !== null && band.floor !== null && (order.price! > band.ceiling || order.price! < band.floor)) {
+      throw new InputError(`Giá ${order.price}đ ngoài biên dao động hôm nay của ${order.code} (sàn ${band.floor}đ – trần ${band.ceiling}đ). Không gửi lệnh.`);
+    }
+    const tickErr = tickViolation(order.code, order.price!);
+    if (tickErr) throw new InputError(tickErr);
+    return band;
+  }
+  // Lệnh không giá vẫn tra biên cho agent tham khảo (best-effort)
+  const raw = await priceBand(ctx, order.code);
+  if (raw.ceiling !== null || raw.floor !== null) band = raw;
+  return band;
+}
+
 // ── Mua/bán ──────────────────────────────────────────
 
 /**
@@ -110,6 +155,8 @@ export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, ti
     if (orderType === null) {
       throw new InputError('Loại lệnh DNSE hỗ trợ: limit (LO), market (MTL), ato, atc.');
     }
+    const typeErr = orderTypeViolation(order.code, order.type, order.qty);
+    if (typeErr) throw new InputError(typeErr);
     // Kiểm biên giá trước cho thông điệp rõ ràng (LO có giá; MTL/ATO/ATC không cần)
     if (orderType === 'LO') {
       if (!isPrice(order.price)) throw new InputError('Lệnh LO cần price là số nguyên đồng (ví dụ 27500).');
@@ -241,6 +288,8 @@ export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown): P
     if (band.ceiling !== null && band.floor !== null && (price > band.ceiling || price < band.floor)) {
       throw new InputError(`Giá mới ${price}đ ngoài biên dao động hôm nay của ${code} (sàn ${band.floor}đ – trần ${band.ceiling}đ). Chưa gửi gì.`);
     }
+    const tickErr = tickViolation(code, price);
+    if (tickErr) throw new InputError(tickErr.replace('Không gửi lệnh.', 'Chưa gửi gì.'));
   }
 
   const target = { status: t.status, brokerStatus: t.brokerStatus, orderQty: t.orderQty, filledQty: t.filledQty, remainingQty: t.remainingQty, filledPrice: t.filledPrice };
