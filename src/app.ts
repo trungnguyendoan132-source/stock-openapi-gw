@@ -538,45 +538,41 @@ export function createApp(deps: Deps) {
     }
   });
 
+  /** best-effort song song: lỗi broker → null, lỗi khác vẫn ném — giữ nguyên ngữ nghĩa try/catch tuần tự cũ */
+  const attempt = async <T>(fn: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!(err instanceof BrokerError)) throw err;
+      return null;
+    }
+  };
+
   api.get('/analyze/stocks/:code', async (c) => {
     const chartOp = opOf(c, 'analyze', 'stockChart');
     requirePermission(c.get('user'), 'info');
     const code = symbolOf(c);
     const chart = await chartOp(ctx(c), code, ANALYSIS_QUERY);
-    let info = null;
-    try {
-      info = await opOf(c, 'analyze', 'stockInfo')(ctx(c), code);
-    } catch (err) {
-      if (!(err instanceof BrokerError)) throw err;
+    // Bốn nguồn best-effort + trạng thái phiên độc lập nhau — song song hết, phân tích nhanh gấp mấy lần tuần tự.
+    // Ngữ nghĩa lỗi giữ nguyên: broker lỗi thì nguồn đó null, phân tích vẫn chạy với phần còn lại.
+    const mapMinute = (minuteChart: { rows: unknown[] } | null) => minuteChart === null ? null : minuteChart.rows
+      .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
+      .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
+        typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
+    const [info, inv, minuteChart, indexChart, liveSession] = await Promise.all([
       // Thiếu giá hiện tại (broker lỗi) vẫn phân tích được phần nến — trần/sàn sẽ null
-    }
-    // Khối ngoại trong ngày (best-effort — DNSE giới hạn 1 ngày/call nên chỉ lấy phiên hiện tại)
-    let foreign = null;
-    try {
-      const inv = await opOf(c, 'analyze', 'stockInvestors')(ctx(c), code, {}, '') as { investors?: Array<{ netQty: number | null }> };
-      foreign = inv.investors?.[0] ?? null;
-    } catch (err) {
-      if (!(err instanceof BrokerError)) throw err;
-    }
-    // Nến phút 15' phiên gần nhất (best-effort) — ngữ cảnh intraday: gap, pace khối lượng
-    let minuteRows = null;
-    try {
-      const minuteChart = await chartOp(ctx(c), code, { period: 'minute', unit: 15, count: 34, date: null });
-      minuteRows = minuteChart.rows
-        .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
-        .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
-          typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
-    } catch (err) {
-      if (!(err instanceof BrokerError)) throw err;
-    }
-    // Chuỗi VNINDEX ngày (best-effort) — sức mạnh tương đối so với thị trường
-    let indexChart = null;
-    try {
-      indexChart = await opOf(c, 'analyze', 'indexChart')(ctx(c), 'VNINDEX', ANALYSIS_QUERY);
-    } catch (err) {
-      if (!(err instanceof BrokerError)) throw err;
-    }
-    const analysis = analyzeStock(code, chart, info, foreign, { live: (await liveSessionOf(c)) ?? {}, minuteRows, indexChart });
+      attempt(() => opOf(c, 'analyze', 'stockInfo')(ctx(c), code)),
+      // Khối ngoại trong ngày (DNSE giới hạn 1 ngày/call nên chỉ lấy phiên hiện tại)
+      attempt(() => opOf(c, 'analyze', 'stockInvestors')(ctx(c), code, {}, '') as Promise<{ investors?: Array<{ netQty: number | null }> }>),
+      // Nến phút 15' phiên gần nhất — ngữ cảnh intraday: gap, pace khối lượng
+      attempt(() => chartOp(ctx(c), code, { period: 'minute', unit: 15, count: 34, date: null })),
+      // Chuỗi VNINDEX ngày — sức mạnh tương đối + beta
+      attempt(() => opOf(c, 'analyze', 'indexChart')(ctx(c), 'VNINDEX', ANALYSIS_QUERY)),
+      liveSessionOf(c),
+    ]);
+    const foreign = inv?.investors?.[0] ?? null;
+    const minuteRows = mapMinute(minuteChart);
+    const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart });
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });
@@ -585,24 +581,17 @@ export function createApp(deps: Deps) {
     const chartOp = opOf(c, 'analyze', 'indexChart');
     requirePermission(c.get('user'), 'info');
     const chart = await chartOp(ctx(c), 'VNINDEX', ANALYSIS_QUERY);
-    let info = null;
-    try {
-      info = await opOf(c, 'analyze', 'indexInfo')(ctx(c), 'VNINDEX');
-    } catch (err) {
-      if (!(err instanceof BrokerError)) throw err;
-    }
-    // Nến phút 15' của chỉ số (best-effort) — gap/pace toàn thị trường, đối xứng với phân tích mã
-    let minuteRows = null;
-    try {
-      const minuteChart = await chartOp(ctx(c), 'VNINDEX', { period: 'minute', unit: 15, count: 34, date: null });
-      minuteRows = minuteChart.rows
-        .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
-        .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
-          typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
-    } catch (err) {
-      if (!(err instanceof BrokerError)) throw err;
-    }
-    return c.json(analyzeMarket(info, chart, { live: (await liveSessionOf(c)) ?? {}, minuteRows }));
+    const [info, minuteChart, liveSession] = await Promise.all([
+      attempt(() => opOf(c, 'analyze', 'indexInfo')(ctx(c), 'VNINDEX')),
+      // Nến phút 15' của chỉ số — gap/pace toàn thị trường
+      attempt(() => chartOp(ctx(c), 'VNINDEX', { period: 'minute', unit: 15, count: 34, date: null })),
+      liveSessionOf(c),
+    ]);
+    const minuteRows = minuteChart === null ? null : minuteChart.rows
+      .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
+      .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
+        typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
+    return c.json(analyzeMarket(info, chart, { live: liveSession ?? {}, minuteRows }));
   });
 
   api.get('/analyze/portfolio', async (c) => {
@@ -617,17 +606,18 @@ export function createApp(deps: Deps) {
     } catch (err) {
       if (!(err instanceof BrokerError)) throw err;
     }
-    // Phân tích từng mã trong danh mục (tối đa 10 — mỗi mã một lần hỏi nến của DNSE)
+    // Phân tích từng mã trong danh mục (tối đa 10) — song song: mỗi mã một chart, độc lập nhau.
+    // Tuần tự trước đây khiến danh mục 10 mã chờ 10 round-trip nối tiếp.
     const chartOp = brokerOfOps(c);
     const scores = new Map<string, import('./analyze/index.ts').StockAnalysis | null>();
-    for (const h of balance.holdings.slice(0, 10)) {
+    await Promise.all(balance.holdings.slice(0, 10).map(async (h) => {
       try {
         const chart = await chartOp(ctx(c), h.code, ANALYSIS_QUERY);
         scores.set(h.code, analyzeStock(h.code, chart, null, null, { live, indexChart }));
       } catch {
         scores.set(h.code, null);
       }
-    }
+    }));
     return c.json(scanPortfolio(balance, scores));
   });
 
