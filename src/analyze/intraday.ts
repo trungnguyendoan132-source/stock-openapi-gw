@@ -41,6 +41,13 @@ export interface IntradayContext {
   volumePaceRatio: number | null;
   /** Phút khớp đã trôi của phiên (không tính giờ nghỉ trưa) */
   minutesElapsed: number;
+  /**
+   * VWAP phiên (giá điển hình (H+L+C)/3 gia quyền khối lượng) — chuẩn mực thực thi của tổ chức:
+   * mua dưới VWAP là mua tốt hơn trung bình thị trường trong phiên. null khi phiên không có khối lượng.
+   */
+  vwap: number | null;
+  /** Giá mới nhất so VWAP, % — dương: bên mua đang thắng thế trong phiên; âm: bên bán chiếm ưu thế */
+  vsVwapPct: number | null;
   notes: string[];
 }
 
@@ -111,6 +118,14 @@ export function intradayContext(
   const dayLow = Math.min(...dayRows.map((x) => x.row.low));
   const volumeSoFar = dayRows.reduce((s, x) => s + x.row.volume, 0);
 
+  // VWAP phiên: giá điển hình từng nến phút gia quyền theo khối lượng nến đó
+  let vwap: number | null = null;
+  if (volumeSoFar > 0) {
+    const weighted = dayRows.reduce((s, x) => s + ((x.row.high + x.row.low + x.row.close) / 3) * x.row.volume, 0);
+    vwap = round2(weighted / volumeSoFar);
+  }
+  const vsVwapPct = vwap !== null && vwap > 0 ? round2(((last.close - vwap) / vwap) * 100) : null;
+
   // Đóng cửa phiên trước: nến ngày cuối cùng TRƯỚC ngày của chuỗi phút.
   // Nến ngày trùng ngày hiện tại là nến đang hình thành — không phải close phiên trước.
   const dailySorted = [...dailyRows].map((d) => ({ ...d, date: normDate(d.date) })).sort((a, b) => a.date < b.date ? -1 : 1);
@@ -147,6 +162,10 @@ export function intradayContext(
     if (volumePaceRatio >= 1.8) notes.push(`khối lượng chạy nhanh gấp ${volumePaceRatio} lần nhịp thường ngày — phiên đột biến thanh khoản`);
     else if (volumePaceRatio <= 0.45) notes.push(`khối lượng cạn: chỉ bằng ${Math.round(volumePaceRatio * 100)}% nhịp thường ngày — thị trường thờ ơ với mã này hôm nay`);
   }
+  if (vsVwapPct !== null) {
+    if (vsVwapPct >= 0.3) notes.push(`giá trên VWAP ${vsVwapPct}% — bên mua kiểm soát phiên, mua đuổi lúc này là trả giá cao hơn trung bình thị trường`);
+    else if (vsVwapPct <= -0.3) notes.push(`giá dưới VWAP ${Math.abs(vsVwapPct)}% — bên bán chiếm ưu thế trong phiên`);
+  }
 
   return {
     date,
@@ -160,6 +179,8 @@ export function intradayContext(
     volumeSoFar,
     volumePaceRatio,
     minutesElapsed: elapsed,
+    vwap,
+    vsVwapPct,
     notes,
   };
 }

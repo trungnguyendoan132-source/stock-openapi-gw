@@ -125,3 +125,39 @@ test('rows không sắp xếp vẫn đúng: module tự sort theo time', () => {
   assert.equal(ctx.lastPrice, 26000);
   assert.equal(ctx.gapOpenPct, 2);
 });
+
+test('VWAP: gia quyền khối lượng đúng, giá trên VWAP thì note bên mua thắng thế', () => {
+  // Hai nến: nến 1 giá quanh 20 khối lượng nhỏ, nến 2 giá quanh 21 khối lượng lớn
+  // VWAP phải nghiêng về 21 hơn là trung bình thường 20.5
+  const rows = [
+    { time: '20260115090000', open: 20, high: 20.1, low: 19.9, close: 20, volume: 100 },
+    { time: '20260115091500', open: 20, high: 21.1, low: 20.9, close: 21, volume: 900 },
+  ];
+  const ctx = intradayContext(rows, [{ date: '20260114', close: 19.8, volume: 5000 }], new Date('2026-01-15T04:00:00Z'))!;
+  const vwap = ctx.vwap as number;
+  // typical1=(20.1+19.9+20)/3=20, typical2=(21.1+20.9+21)/3=21 → vwap=(20*100+21*900)/1000=20.9
+  assert.ok(Math.abs(vwap - 20.9) < 0.01, `vwap ${vwap} ≈ 20.9`);
+  const vs = ctx.vsVwapPct as number;
+  assert.ok(Math.abs(vs - ((21 - 20.9) / 20.9) * 100) < 0.01, `vsVwapPct ${vs}`);
+  assert.ok(vs >= 0.3, 'giá cuối trên VWAP đủ xa → note');
+  const notes = ctx.notes as string[];
+  assert.ok(notes.some((n) => n.includes('VWAP') && n.includes('bên mua')), `notes: ${JSON.stringify(notes)}`);
+});
+
+test('VWAP: giá dưới VWAP thì note bên bán ưu thế; phiên không khối lượng thì vwap null', () => {
+  const down = [
+    { time: '20260115090000', open: 21, high: 21.1, low: 20.9, close: 21, volume: 900 },
+    { time: '20260115091500', open: 21, high: 20.1, low: 19.9, close: 20, volume: 100 },
+  ];
+  const ctx = intradayContext(down, [{ date: '20260114', close: 21, volume: 5000 }], new Date('2026-01-15T04:00:00Z'))!;
+  const vs = ctx.vsVwapPct as number;
+  assert.ok(vs <= -0.3, `vs ${vs} âm đủ xa`);
+  assert.ok((ctx.notes as string[]).some((n) => n.includes('bên bán')), JSON.stringify(ctx.notes));
+  // Không khối lượng → không chia được
+  const zero = intradayContext(
+    [{ time: '20260115090000', open: 20, high: 20, low: 20, close: 20, volume: 0 }],
+    [{ date: '20260114', close: 20, volume: 5000 }], new Date('2026-01-15T04:00:00Z'),
+  )!;
+  assert.equal(zero.vwap, null);
+  assert.equal(zero.vsVwapPct, null);
+});
