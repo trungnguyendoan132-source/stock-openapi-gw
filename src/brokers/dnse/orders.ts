@@ -334,7 +334,7 @@ export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, ti
  * DNSE: hủy = DELETE /accounts/{acc}/orders/{id}; sửa = PUT cùng path với {price, quantity}.
  * Lưu ý DNSE: sửa lệnh cơ sở = hủy lệnh cũ + đặt lệnh mới (sửa được cả giá lẫn khối lượng).
  */
-export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown): Promise<PreparedOrder> {
+export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown, loanPicker?: (ctx: Ctx, symbol: string) => Promise<number | null>): Promise<PreparedOrder> {
   const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const orderNo = String(b.orderNo ?? '').trim();
   if (!/^\d{1,20}$/.test(orderNo)) throw new InputError('orderNo là mã lệnh số mà DNSE trả về khi đặt (trường id).');
@@ -378,6 +378,20 @@ export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown): P
     }
     const tickErr = tickViolation(code, price);
     if (tickErr) throw new InputError(tickErr.replace('Không gửi lệnh.', 'Chưa gửi gì.'));
+    // Sửa lệnh MUA tăng qty/giá là tăng sức mua chiếm dụng — DNSE từ chối khi vượt nhưng với lỗi khó hiểu.
+    // Kiểm trước bằng ppse như đặt lệnh mới: qmaxBuy ở giá mới phải đủ cho phần còn lại sau sửa.
+    // Lệnh gốc đang treo đã chiếm sức mua rồi nhưng sửa = hủy+đặt lại nên toàn bộ qty mới phải nằm trong qmaxBuy.
+    if (t.side === 'buy' && loanPicker) {
+      try {
+        const pp = await ppseOf(ctx, loanPicker, code, price);
+        if (pp !== null && pp.qmaxBuy !== null && qty > pp.qmaxBuy) {
+          throw new InputError(`Sửa lệnh mua thành ${qty} cp ở giá ${price.toLocaleString('vi-VN')}đ vượt sức mua: tối đa ${pp.qmaxBuy} cp${pp.ppBuy !== null ? ` (sức mua ~${pp.ppBuy.toLocaleString('vi-VN')}đ)` : ''}. Sửa là hủy+đặt lại nên toàn bộ khối lượng mới phải trong sức mua. Giảm qty hoặc giá. Chưa gửi gì.`);
+        }
+      } catch (err) {
+        if (err instanceof InputError) throw err;
+        // ppse lỗi mạng thì bỏ qua — DNSE tự kiểm cuối, ta không chặn oan
+      }
+    }
   }
 
   const target = { status: t.status, brokerStatus: t.brokerStatus, orderQty: t.orderQty, filledQty: t.filledQty, remainingQty: t.remainingQty, filledPrice: t.filledPrice };

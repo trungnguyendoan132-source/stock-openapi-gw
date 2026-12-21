@@ -98,8 +98,8 @@ test('order-status đọc trực tiếp GET /accounts/{acc}/orders/{id}', async 
   const r = await get('/api/orders/999?code=HPG');
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), {
-    orderNo: '999', code: 'HPG', status: 'partial', brokerStatus: 'partiallyFilled',
-    orderQty: 100, filledQty: 30, remainingQty: 70, filledPrice: 25100,
+    orderNo: '999', code: 'HPG', side: 'buy', status: 'partial', brokerStatus: 'partiallyFilled',
+    orderQty: 100, filledQty: 30, remainingQty: 70, filledPrice: 25100, price: 25000,
   });
 });
 
@@ -354,6 +354,32 @@ test('sửa lệnh: giá mới lẻ bước giá bị chặn trước khi gửi'
   assert.equal(r.status, 400);
   assert.match((await r.json() as { error: string }).error, /bước giá 50/);
   assert.ok(!fake.calls.some((c) => c.url.includes('/orders/777') && JSON.stringify(c.body).includes('25530')), 'PUT sửa không tới DNSE');
+});
+
+test('sửa lệnh MUA vượt sức mua (ppse) bị 400 trước khi gửi', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  fake.stub(`${ORDERS}/777`, { body: vnOrderRow('777', 'HPG', { orderStatus: 'pendingNew', side: 'NB', fillQuantity: 0, leaveQuantity: 100, price: 25000 }) });
+  // sửa là hủy+đặt lại: toàn bộ qty mới phải nằm trong qmaxBuy
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 150, qmaxSell: 100, pp0Buy: 3_750_000, price: 25000 } });
+  const r = await post('/api/orders/modify', { orderNo: '777', code: 'HPG', qty: 200, price: 25000, confirm: true });
+  assert.equal(r.status, 400, 'sửa thành 200 khi ppse chỉ mua được 150');
+  const body: any = await r.json();
+  assert.match(body.error, /tối đa 150 cp/);
+  assert.match(body.error, /sửa là hủy/i);
+  assert.ok(!fake.calls.some((c) => c.method === 'PUT'), 'PUT sửa không tới DNSE');
+  // trong sức mua thì qua
+  const ok = await post('/api/orders/modify', { orderNo: '777', code: 'HPG', qty: 100, price: 25000, confirm: true });
+  assert.equal(ok.status, 200, JSON.stringify(await ok.json()));
+});
+
+test('sửa lệnh BÁN không kiểm sức mua (không chiếm tiền mặt)', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  fake.stub(`${ORDERS}/778`, { body: vnOrderRow('778', 'HPG', { orderStatus: 'pendingNew', side: 'NS', fillQuantity: 0, leaveQuantity: 100, price: 25000 }) });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 10, qmaxSell: 100, pp0Buy: 1, price: 25000 } });
+  const r = await post('/api/orders/modify', { orderNo: '778', code: 'HPG', qty: 500, price: 25000, confirm: true });
+  assert.equal(r.status, 200, JSON.stringify(await r.json()));
 });
 
 test('giá LO ngoài biên trần/sàn bị chặn trước khi gửi, thông điệp nêu biên', async () => {

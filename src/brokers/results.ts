@@ -337,6 +337,8 @@ export type OrderStatusWord = 'open' | 'partial' | 'filled' | 'rejected' | 'canc
 export interface OrderStatusResult {
   orderNo: string;
   code: string;
+  /** Chiều lệnh gốc — sửa lệnh mua cần kiểm sức mua, sửa lệnh bán thì không */
+  side?: 'buy' | 'sell' | null;
   status: OrderStatusWord;
   /** Trạng thái nguyên văn của DNSE */
   brokerStatus?: string | null;
@@ -345,4 +347,6 @@ export interface OrderStatusResult {
   remainingQty: number | null;
   /** Giá khớp trung bình khi có khối lượng khớp */
   filledPrice: number | null;
+  /** Giá đặt của lệnh (lệnh LO) — sửa lệnh chỉ đổi qty vẫn cần giá này để kiểm biên/sức mua */
+  price?: number | null;
 }

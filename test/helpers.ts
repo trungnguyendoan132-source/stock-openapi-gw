@@ -15,6 +15,7 @@ export const currentConsent = () => ({ version: DNSE_NOTICE.version, at: '2026-1
 
 export interface Call {
   url: string;
+  method: string;
   headers: Record<string, string>;
   body: Record<string, unknown>;
 }
@@ -56,7 +57,7 @@ export class FakeDnse {
     const url = String(input);
     const headers = Object.fromEntries(new Headers(init?.headers).entries());
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
-    const call = { url, headers, body };
+    const call = { url, method: (init?.method ?? 'GET').toUpperCase(), headers, body };
     this.calls.push(call);
     const path = new URL(url).pathname;
 

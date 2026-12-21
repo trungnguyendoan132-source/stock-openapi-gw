@@ -141,7 +141,7 @@ export function dnseBroker(deps: DnseBrokerDeps): Broker<DnseCreds> {
       validateOrder: (ctx, side, order) => validateDnseOrder(m(ctx), side, order, makeLoanPackagePicker(m(ctx), loanCache)),
       liveSession: (ctx) => liveSession(m(ctx)),
       auctionInfo: (ctx, code) => auctionInfo(m(ctx), code),
-      amendOrder: (ctx, action, body) => amendOrder(m(ctx), action, body),
+      amendOrder: (ctx, action, body) => amendOrder(m(ctx), action, body, makeLoanPackagePicker(m(ctx), loanCache)),
     },
     ...dnseOnboarding(client),
   };

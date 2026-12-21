@@ -328,12 +328,14 @@ export async function orderStatus(ctx: Ctx, orderNo: string, _code: string): Pro
   return {
     orderNo,
     code: str(row.symbol) ?? _code,
+    side: sideOf(row.side) as 'buy' | 'sell' | null,
     status: statusWord(row.orderStatus ?? row.status),
     brokerStatus: str(row.orderStatus) ?? str(row.status),
     orderQty,
     filledQty,
     remainingQty: numOf(row, 'leaveQuantity') ?? (orderQty !== null && filledQty !== null ? orderQty - filledQty : null),
     filledPrice: numOf(row, 'averagePrice', 'avgPrice', 'filledPrice') || null,
+    price: numOf(row, 'price') || null,
   };
 }
 
