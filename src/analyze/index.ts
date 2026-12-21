@@ -12,6 +12,7 @@ import { scoreStock, type SignalLabel, type StockSignal } from './signals.ts';
 import { detectPatterns, type CandlePattern } from './patterns.ts';
 import { signalHistory, type SignalHistory } from './backtest.ts';
 import { intradayContext, type IntradayContext, type MinuteRow } from './intraday.ts';
+import { analyzeDepth, type DepthAnalysis, type DepthInput } from './depth.ts';
 import { relativeStrength, type RelativeStrength } from './relative.ts';
 import { sessionContext, type LiveSessionInput, type SessionContext } from './session.ts';
 
@@ -137,6 +138,8 @@ export interface StockAnalysis {
   session: SessionContext;
   /** Ngữ cảnh intraday phiên gần nhất (gap, pace khối lượng) — null khi không có nến phút */
   intraday: IntradayContext | null;
+  /** diễn giải sổ giá — null khi ngoài giờ/không lấy được */
+  depth: DepthAnalysis | null;
   /** Sức mạnh tương đối so với VNINDEX — null khi không có chuỗi chỉ số để so */
   relativeToIndex: RelativeStrength | null;
   /** Thanh khoản: giá trị khớp trung bình 20 phiên, TỶ ĐỒNG — thước đo thoát vị thế của TTCK VN */
@@ -157,6 +160,8 @@ export interface AnalyzeStockOptions {
   minuteRows?: MinuteRow[] | null;
   /** Chart ngày của VNINDEX — có thì kèm sức mạnh tương đối so với thị trường */
   indexChart?: IndexChartResult | null;
+  /** Sổ giá hiện tại (10 mức dư mua/dư bán) — có thì kèm diễn giải cung-cầu tức thời */
+  depth?: DepthInput | null;
 }
 
 export function analyzeStock(
@@ -243,6 +248,7 @@ export function analyzeStock(
     intraday: opts.minuteRows
       ? intradayContext(opts.minuteRows, datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close, volume: d.bar.volume })), now)
       : null,
+    depth: opts.depth ? analyzeDepth(opts.depth) : null,
     relativeToIndex: opts.indexChart
       ? relativeStrength(
         datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close })),

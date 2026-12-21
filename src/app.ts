@@ -559,7 +559,7 @@ export function createApp(deps: Deps) {
       .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
       .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
         typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
-    const [info, inv, minuteChart, indexChart, liveSession] = await Promise.all([
+    const [info, inv, minuteChart, indexChart, liveSession, book] = await Promise.all([
       // Thiếu giá hiện tại (broker lỗi) vẫn phân tích được phần nến — trần/sàn sẽ null
       attempt(() => opOf(c, 'analyze', 'stockInfo')(ctx(c), code)),
       // Khối ngoại trong ngày (DNSE giới hạn 1 ngày/call nên chỉ lấy phiên hiện tại)
@@ -569,10 +569,12 @@ export function createApp(deps: Deps) {
       // Chuỗi VNINDEX ngày — sức mạnh tương đối + beta
       attempt(() => opOf(c, 'analyze', 'indexChart')(ctx(c), 'VNINDEX', ANALYSIS_QUERY)),
       liveSessionOf(c),
+      // Sổ giá hiện tại — cung-cầu tức thời trong phiên
+      attempt(() => opOf(c, 'analyze', 'orderbook')(ctx(c), code)),
     ]);
     const foreign = inv?.investors?.[0] ?? null;
     const minuteRows = mapMinute(minuteChart);
-    const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart });
+    const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart, depth: book });
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });

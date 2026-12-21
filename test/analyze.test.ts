@@ -491,3 +491,40 @@ test('GET /api/analyze/market: lỗi nến phút chỉ số vẫn trả regime, 
   assert.equal(body.intraday, null);
   assert.equal(body.regime, 'uptrend', 'thiếu nến phút không ảnh hưởng phân tích chính');
 });
+
+test('sổ giá chảy vào trường depth của analyze — diễn giải cung-cầu end-to-end', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, (_, i) => 20 + i * 0.1));
+  fake.stub('/price/HPG/quotes/latest', {
+    body: [{
+      boardId: 'G1',
+      bid: [[30, 500000], [29.9, 300000]],
+      offer: [[30.1, 100000], [30.2, 80000]],
+      totalBidQtty: 3000000,
+      totalOfferQtty: 800000,
+    }],
+  });
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  const depth = body.depth as Record<string, unknown> | null;
+  assert.ok(depth !== null, 'có sổ giá thì depth hiện diện');
+  // dư mua 3tr / dư bán 800k = 3.75 → ưu thế mua
+  assert.equal(depth.ratio, 3.75);
+  assert.equal(depth.verdict, 'dư mua chiếm ưu thế');
+  // giá trong sổ đã nhân 1000 sang đồng
+  assert.equal(depth.bestBid, 30000);
+  assert.equal(depth.bestAsk, 30100);
+  assert.equal(depth.spread, 100);
+});
+
+test('sổ giá rỗng (ngoài giờ/broker không có) → depth null, phân tích vẫn đủ', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, (_, i) => 20 + i * 0.1));
+  // seedAnalyze đã stub quotes/latest body [] — parser ném lỗi → best-effort null
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.depth, null);
+  assert.ok(typeof body.score === 'number', 'thiếu sổ giá không ảnh hưởng chấm điểm');
+});
