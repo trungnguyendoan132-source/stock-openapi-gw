@@ -498,6 +498,8 @@ export interface PortfolioPositionScan {
   stopDistancePct: number | null;
   /** Hỗ trợ 60 phiên gần nhất (đồng) — mốc kỹ thuật thay thế cho stop ATR */
   support: number | null;
+  /** Tiền mất nếu mã này rơi đúng về suggestedStop (đồng) = qty × (giá − stop) — hạng mục của stress test danh mục */
+  riskAtStopVnd: number | null;
   flags: string[];
 }
 
@@ -522,6 +524,18 @@ export interface PortfolioScan {
     /** Tỷ lệ tài sản ròng/tổng tài sản ước tính (%) — THÔ, không kể chiết khấu tài sản đảm bảo */
     estimatedEquityRatioPct: number;
     riskLevel: 'bình thường' | 'theo dõi' | 'SÁT CALL MARGIN';
+    note: string;
+  } | null;
+  /** Stress test: nếu thị trường giảm ĐỒNG LOẠT 2×ATR mỗi mã (kịch bản risk-off thật) thì danh mục mất bao nhiêu.
+   * null khi không có vị thế nào đủ dữ liệu ATR để đo. */
+  stressTest: {
+    /** Tổng tiền mất trong kịch bản (đồng) */
+    lossVnd: number;
+    /** Mất bao nhiêu % tài sản ròng ước tính — null khi thiếu số tài sản */
+    lossPctOfAssets: number | null;
+    /** Số vị thế đo được / tổng số vị thế */
+    positionsPriced: number;
+    positionsTotal: number;
     note: string;
   } | null;
   disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định';
@@ -568,6 +582,9 @@ export function scanPortfolio(
         stopDistancePct = Math.round(((analysis.price - suggestedStop) / analysis.price) * 1000) / 10;
       }
     }
+    const riskAtStopVnd = suggestedStop !== null && h.qty !== null && analysis
+      ? Math.round(h.qty * (analysis.price - suggestedStop))
+      : null;
     positions.push({
       code: h.code,
       name: h.name,
@@ -579,6 +596,7 @@ export function scanPortfolio(
       suggestedStop,
       stopDistancePct,
       support,
+      riskAtStopVnd,
       flags: posFlags,
     });
   }
@@ -669,6 +687,29 @@ export function scanPortfolio(
     }
   }
 
+  // Stress test danh mục: cộng dồn tiền mất nếu mọi mã cùng rơi về stop 2×ATR.
+  // Kịch bản giảm đồng loạt là chuyện thật trên TTCK VN (risk-off theo bầu cử Mỹ, tin vĩ mô, thanh khoản hệ thống)
+  // — beta danh mục cao nghĩa là các mã tương quan mạnh nhau đúng lúc xấu nhất.
+  let stressTest: PortfolioScan['stressTest'] = null;
+  {
+    const priced = positions.filter((x) => x.riskAtStopVnd !== null);
+    if (priced.length > 0) {
+      const lossVnd = priced.reduce((a, x) => a + (x.riskAtStopVnd ?? 0), 0);
+      const assetsForPct = balance.totals.estimatedAssets;
+      const lossPctOfAssets = assetsForPct !== null && assetsForPct > 0 ? Math.round((lossVnd / assetsForPct) * 1000) / 10 : null;
+      stressTest = {
+        lossVnd,
+        lossPctOfAssets,
+        positionsPriced: priced.length,
+        positionsTotal: positions.length,
+        note: 'kịch bản mọi vị thế cùng rơi về stop 2×ATR14 của từng mã — xấp xỉ một phiên risk-off nặng, KHÔNG phải dự báo. Giới hạn nhiệt danh mục kiểu chuyên nghiệp thường 4-6% tài sản',
+      };
+      if (lossPctOfAssets !== null && lossPctOfAssets > 8) {
+        flags.push(`stress test: nếu thị trường giảm đồng loạt về vùng stop 2×ATR thì danh mục mất ~${Math.round(lossVnd).toLocaleString('vi-VN')}đ (${lossPctOfAssets}% tài sản) — vượt ngưỡng nhiệt 8%: giảm size hoặc siết stop các vị thế lớn nhất`);
+      }
+    }
+  }
+
   return {
     positions,
     portfolioFlags: flags,
@@ -678,6 +719,7 @@ export function scanPortfolio(
     marketComparison,
     positionsWithoutData: noData,
     marginHealth,
+    stressTest,
     disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định',
   };
 }

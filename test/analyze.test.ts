@@ -408,6 +408,71 @@ test('scanPortfolio: không có analysis thì stop null chứ không vỡ', () =
   assert.equal(scan.positions[0].support, null);
 });
 
+test('scanPortfolio: stress test cộng dồn tiền mất về stop 2×ATR, cờ khi vượt 8% tài sản', () => {
+  const balance = {
+    totals: { purchase: 100_000_000, evaluation: 100_000_000, profit: 0, profitRate: 0, estimatedAssets: 101_000_000, debt: null, cash: null },
+    holdings: [
+      { code: 'HPG', name: 'Hòa Phát', qty: 2000, sellableQty: 2000, awaitingQty: 0, avgPrice: 25000, breakEvenPrice: 25150, price: 25000, evalAmount: 50_000_000, profit: 0, profitRate: 0 },
+      { code: 'VNM', name: 'Vinamilk', qty: 1000, sellableQty: 1000, awaitingQty: 0, avgPrice: 50000, breakEvenPrice: 50300, price: 50000, evalAmount: 50_000_000, profit: 0, profitRate: 0 },
+    ],
+    warnings: [],
+    truncated: false,
+  };
+  // analysis giả: atr14 500đ cho cả hai → stop = giá − 1000đ
+  const mk = (code: string, price: number) => ({
+    code, name: null, price, changeRate: 0, score: 50, label: 'trung lập' as const,
+    components: [], riskFlags: [], dataNotes: [],
+    indicators: { sma20: null, sma50: null, sma100: null, rsi14: null, volatility20: null, drawdownInSeries: null, offSeriesHigh: null, high52w: null, low52w: null },
+    limits: { ceiling: null, floor: null, reference: null, roomToCeilingPct: null, roomToFloorPct: null },
+    levels: { support: null, resistance: null, atr14: 500, atr14Pct: 1 },
+    patterns: [], weeklyTrend: null, history: null, session: null, intraday: null, depth: null, relativeToIndex: null, volumeProfile: null,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+  const scan = scanPortfolio(balance, new Map([['HPG', mk('HPG', 25000)], ['VNM', mk('VNM', 50000)]]));
+  assert.ok(scan.stressTest, 'stress test hiện diện');
+  // HPG: 2000cp × 1000đ = 2tr; VNM: 1000cp × 1000đ = 1tr → tổng 3tr
+  assert.equal(scan.stressTest!.lossVnd, 3_000_000, 'cộng dồn đúng: ' + JSON.stringify(scan.stressTest));
+  assert.equal(scan.stressTest!.positionsPriced, 2);
+  assert.equal(scan.stressTest!.positionsTotal, 2);
+  // 3tr / 101tr ≈ 3% — dưới ngưỡng nên không có cờ stress
+  assert.ok(!scan.portfolioFlags.some((f) => f.includes('stress test')), 'dưới 8% không cờ');
+  const hpg = scan.positions.find((x) => x.code === 'HPG')!;
+  assert.equal(hpg.riskAtStopVnd, 2_000_000);
+});
+
+test('scanPortfolio: stress test cờ khi nhiệt danh mục vượt 8% tài sản', () => {
+  const balance = {
+    totals: { purchase: 100_000_000, evaluation: 100_000_000, profit: 0, profitRate: 0, estimatedAssets: 101_000_000, debt: null, cash: null },
+    holdings: [{ code: 'HPG', name: 'Hòa Phát', qty: 100000, sellableQty: 100000, awaitingQty: 0, avgPrice: 25000, breakEvenPrice: 25150, price: 25000, evalAmount: 100_000_000, profit: 0, profitRate: 0 }],
+    warnings: [],
+    truncated: false,
+  };
+  const mk = () => ({
+    code: 'HPG', name: null, price: 25000, changeRate: 0, score: 50, label: 'trung lập' as const,
+    components: [], riskFlags: [], dataNotes: [],
+    indicators: { sma20: null, sma50: null, sma100: null, rsi14: null, volatility20: null, drawdownInSeries: null, offSeriesHigh: null, high52w: null, low52w: null },
+    limits: { ceiling: null, floor: null, reference: null, roomToCeilingPct: null, roomToFloorPct: null },
+    levels: { support: null, resistance: null, atr14: 500, atr14Pct: 2 },
+    patterns: [], weeklyTrend: null, history: null, session: null, intraday: null, depth: null, relativeToIndex: null, volumeProfile: null,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+  const scan = scanPortfolio(balance, new Map([['HPG', mk()]]));
+  // 100000cp × 1000đ = 100tr loss trên 101tr tài sản ≈ 99% — vượt xa 8%
+  assert.ok(scan.stressTest!.lossPctOfAssets! > 8);
+  assert.ok(scan.portfolioFlags.some((f) => f.includes('stress test') && f.includes('nhiệt')), 'cờ nhiệt danh mục: ' + JSON.stringify(scan.portfolioFlags));
+});
+
+test('scanPortfolio: không đủ dữ liệu ATR thì stressTest null chứ không vỡ', () => {
+  const balance = {
+    totals: { purchase: 25_000_000, evaluation: 25_000_000, profit: 0, profitRate: 0, estimatedAssets: 26_000_000, debt: null, cash: null },
+    holdings: [{ code: 'HPG', name: 'Hòa Phát', qty: 1000, sellableQty: 1000, awaitingQty: 0, avgPrice: 25000, breakEvenPrice: 25150, price: 25000, evalAmount: 25_000_000, profit: 0, profitRate: 0 }],
+    warnings: [],
+    truncated: false,
+  };
+  const scan = scanPortfolio(balance, new Map());
+  assert.equal(scan.stressTest, null);
+});
+
 // chống unused warnings cho fixture nhập thêm
 void combinedKey;
 void vnSecdef;
