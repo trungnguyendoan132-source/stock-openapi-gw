@@ -12,6 +12,7 @@ import { scoreStock, type SignalLabel, type StockSignal } from './signals.ts';
 import { detectPatterns, type CandlePattern } from './patterns.ts';
 import { signalHistory, type SignalHistory } from './backtest.ts';
 import { intradayContext, type IntradayContext, type MinuteRow } from './intraday.ts';
+import { relativeStrength, type RelativeStrength } from './relative.ts';
 import { sessionContext, type LiveSessionInput, type SessionContext } from './session.ts';
 
 export type { SignalLabel, StockSignal };
@@ -124,6 +125,8 @@ export interface StockAnalysis {
   session: SessionContext;
   /** Ngữ cảnh intraday phiên gần nhất (gap, pace khối lượng) — null khi không có nến phút */
   intraday: IntradayContext | null;
+  /** Sức mạnh tương đối so với VNINDEX — null khi không có chuỗi chỉ số để so */
+  relativeToIndex: RelativeStrength | null;
   /** Số nến đã dùng — agent biết độ tin cậy của phân tích */
   barCount: number;
   disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định';
@@ -138,6 +141,8 @@ export interface AnalyzeStockOptions {
   live?: LiveSessionInput;
   /** Nến phút phiên gần nhất (chart minute của mã) — có thì phân tích kèm ngữ cảnh intraday */
   minuteRows?: MinuteRow[] | null;
+  /** Chart ngày của VNINDEX — có thì kèm sức mạnh tương đối so với thị trường */
+  indexChart?: IndexChartResult | null;
 }
 
 export function analyzeStock(
@@ -202,6 +207,12 @@ export function analyzeStock(
     session: sessionContext(now, live),
     intraday: opts.minuteRows
       ? intradayContext(opts.minuteRows, datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close, volume: d.bar.volume })), now)
+      : null,
+    relativeToIndex: opts.indexChart
+      ? relativeStrength(
+        datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close })),
+        datedBarsOf(opts.indexChart).map((d) => ({ date: d.date, close: d.bar.close })),
+      )
       : null,
     barCount: result.bars.length,
     disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',

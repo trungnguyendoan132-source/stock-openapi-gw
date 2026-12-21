@@ -421,3 +421,24 @@ test('analyze route: DNSE lỗi nến phút vẫn phân tích bình thường, i
   assert.equal(body.intraday, null);
   assert.equal(typeof body.score, 'number');
 });
+
+test('analyze route: relativeToIndex có mặt — HPG ngang trong khi VNINDEX tăng thì yếu hơn thị trường', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, () => 25)); // HPG đi ngang
+  // seedAnalyze: symbol khác HPG → closes × 50 tăng dần? không — cùng chuỗi ngang × 50. Cần VNINDEX TĂNG:
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    if (url.searchParams.get('symbol') === 'HPG') return { body: udf(Array.from({ length: 150 }, () => 25)) };
+    // VNINDEX tăng đều mỗi phiên (điểm)
+    return { body: udf(Array.from({ length: 150 }, (_, i) => 20 + i * 0.5)) };
+  });
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  const rel = body.relativeToIndex as Record<string, unknown> | null;
+  assert.ok(rel !== null, 'có chuỗi VNINDEX thì phải có relativeToIndex');
+  assert.equal(rel.verdict, 'yếu hơn thị trường', 'mã ngang, index tăng → yếu hơn');
+  assert.ok((rel.diff20 as number) < -2);
+  assert.equal(typeof rel.alignedDays, 'number');
+  assert.ok((rel.alignedDays as number) > 100, 'hai chuỗi 150 nến khớp phần lớn ngày');
+});

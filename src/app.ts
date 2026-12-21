@@ -569,7 +569,14 @@ export function createApp(deps: Deps) {
     } catch (err) {
       if (!(err instanceof BrokerError)) throw err;
     }
-    const analysis = analyzeStock(code, chart, info, foreign, { live: (await liveSessionOf(c)) ?? {}, minuteRows });
+    // Chuỗi VNINDEX ngày (best-effort) — sức mạnh tương đối so với thị trường
+    let indexChart = null;
+    try {
+      indexChart = await opOf(c, 'analyze', 'indexChart')(ctx(c), 'VNINDEX', ANALYSIS_QUERY);
+    } catch (err) {
+      if (!(err instanceof BrokerError)) throw err;
+    }
+    const analysis = analyzeStock(code, chart, info, foreign, { live: (await liveSessionOf(c)) ?? {}, minuteRows, indexChart });
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });
@@ -592,13 +599,20 @@ export function createApp(deps: Deps) {
     requirePermission(c.get('user'), 'balance');
     const balance = stockNames.learnFrom(await balanceOp(ctx(c)));
     const live = (await liveSessionOf(c)) ?? {};
+    // VNINDEX ngày một lần cho cả danh mục — sức mạnh tương đối của từng mã (best-effort)
+    let indexChart = null;
+    try {
+      indexChart = await opOf(c, 'analyze', 'indexChart')(ctx(c), 'VNINDEX', ANALYSIS_QUERY);
+    } catch (err) {
+      if (!(err instanceof BrokerError)) throw err;
+    }
     // Phân tích từng mã trong danh mục (tối đa 10 — mỗi mã một lần hỏi nến của DNSE)
     const chartOp = brokerOfOps(c);
     const scores = new Map<string, import('./analyze/index.ts').StockAnalysis | null>();
     for (const h of balance.holdings.slice(0, 10)) {
       try {
         const chart = await chartOp(ctx(c), h.code, ANALYSIS_QUERY);
-        scores.set(h.code, analyzeStock(h.code, chart, null, null, { live }));
+        scores.set(h.code, analyzeStock(h.code, chart, null, null, { live, indexChart }));
       } catch {
         scores.set(h.code, null);
       }
