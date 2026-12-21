@@ -335,6 +335,8 @@ export interface OrderRow {
 export interface OrderListResult {
   orders: OrderRow[];
   truncated: boolean;
+  /** Tổng hợp khớp theo mã+chiều — chỉ có ở /api/orders/filled */
+  summary?: unknown;
 }
 
 /** Khớp ngày trước một dòng */
@@ -362,6 +364,8 @@ export interface FillsOnResult {
   totals: { buyAmount: number | null; sellAmount: number | null; amount: number | null };
   orders: FillRow[];
   truncated: boolean;
+  /** Tổng hợp theo mã+chiều: avgPrice bình quân, mua/bán ròng toàn phiên */
+  summary?: unknown;
 }
 
 /** Trạng thái lệnh chung */

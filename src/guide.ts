@@ -377,7 +377,7 @@ GET  /api/rights                  → {"events": [...], "pendingCount", "warning
 GET  /api/cash                    → số dư tiền, sức mua
 GET  /api/history?from=&to=       → lịch sử lệnh
 GET  /api/orders/open             → {"orders": [...]} — mỗi lệnh kèm diễn giải: marketPrice (giá thị trường hiện tại), distancePct (% còn cách giá đặt theo hướng chưa khớp — dương là chưa tới giá, âm là thị trường đã vượt qua giá đặt), fillPct (% đã khớp), openMinutes (phút đã chờ), note (tiếng Việt gộp tình hình). Dùng để quyết định giữ/sửa/hủy: distancePct xa + chờ lâu thì cân nhắc sửa giá hoặc hủy trước khi hết phiên (lệnh ngày tự hết hạn cuối phiên). canAmend/canCancel cho biết sửa/hủy được NGAY LÚC NÀY không — false trong phiên khớp định kỳ ATO/ATC của HOSE/HNX (UPCOM không có khớp định kỳ nên luôn được), khi false thì amendNote nói rõ lý do và khung giờ phải chờ; đọc cờ này trước khi định sửa/hủy thay vì thử rồi mới biết sàn từ chối
-GET  /api/orders/filled[?date=]   → khớp
+GET  /api/orders/filled[?date=]   → khớp — kèm "summary": bySymbol là khớp gom theo mã+chiều (qty/valueVnd/avgPrice bình quân/fills), totalBuyVnd/totalSellVnd/netBuyVnd toàn phiên — trả lời "hôm nay đã giao dịch gì" ngay không cần cộng tay; summary là giá trị khớp danh nghĩa KHÔNG phải lãi/lỗ (chưa đối chiếu giá vốn)
 GET  /api/orders/available?code=&side=buy|sell&price=   → sức mua/bán
 GET  /api/orders/{mã lệnh}?code=  → trạng thái một lệnh — lệnh còn mở thì kèm diễn giải giống orders/open (marketPrice/distancePct/fillPct/openMinutes/note + canAmend/canCancel/amendNote); sau khi đặt lệnh thì poll endpoint này và ra quyết định từ distancePct + openMinutes thay vì chờ mù
 POST /api/orders/buy|sell   body: {"code": "HPG", "qty": 100, "type": "limit", "price": 25000}

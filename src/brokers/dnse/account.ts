@@ -1,3 +1,4 @@
+import { summarizeFills } from '../../analyze/fills.ts';
 /**
  * Tài khoản DNSE: số dư tiền, vị thế cổ phiếu, sổ lệnh, sức mua/bán — đối chiếu OpenAPI spec (2026-09-15).
  * - Giá trong miền giao dịch (lệnh, vị thế, sức mua) tính theo ĐỒNG nguyên — khác miền market data (nghìn đồng).
@@ -267,7 +268,8 @@ export async function openOrders(ctx: Ctx): Promise<OrderListResult> {
 /** GET /api/orders/filled: lệnh đã khớp (một phần hoặc hết) trong ngày */
 export async function filledOrders(ctx: Ctx): Promise<OrderListResult> {
   const all = await ordersToday(ctx);
-  return { orders: all.filter((o) => statusWord(o.status) === 'filled' || statusWord(o.status) === 'partial'), truncated: false };
+  const filled = all.filter((o) => statusWord(o.status) === 'filled' || statusWord(o.status) === 'partial');
+  return { orders: filled, truncated: false, summary: summarizeFills(filled) };
 }
 
 /** GET /api/orders/filled?date=: khớp theo ngày quá khứ qua orders/history */
@@ -298,7 +300,7 @@ export async function fillsOn(ctx: Ctx, date: string): Promise<FillsOnResult> {
   }).filter((f): f is FillRow => f !== null && (f.filledQty ?? 0) > 0);
   const amount = fills.reduce((s, f) => s + ((f.filledQty ?? 0) * (f.filledPrice ?? 0)), 0);
   const buyAmount = fills.filter((f) => f.side === 'buy').reduce((s, f) => s + ((f.filledQty ?? 0) * (f.filledPrice ?? 0)), 0);
-  return { date, totals: { buyAmount: buyAmount || null, sellAmount: (amount - buyAmount) || null, amount: amount || null }, orders: fills, truncated: false };
+  return { date, totals: { buyAmount: buyAmount || null, sellAmount: (amount - buyAmount) || null, amount: amount || null }, orders: fills, truncated: false, summary: summarizeFills(fills) };
 }
 
 /**
