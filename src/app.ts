@@ -591,7 +591,18 @@ export function createApp(deps: Deps) {
     } catch (err) {
       if (!(err instanceof BrokerError)) throw err;
     }
-    return c.json(analyzeMarket(info, chart, { live: (await liveSessionOf(c)) ?? {} }));
+    // Nến phút 15' của chỉ số (best-effort) — gap/pace toàn thị trường, đối xứng với phân tích mã
+    let minuteRows = null;
+    try {
+      const minuteChart = await chartOp(ctx(c), 'VNINDEX', { period: 'minute', unit: 15, count: 34, date: null });
+      minuteRows = minuteChart.rows
+        .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
+        .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
+          typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
+    } catch (err) {
+      if (!(err instanceof BrokerError)) throw err;
+    }
+    return c.json(analyzeMarket(info, chart, { live: (await liveSessionOf(c)) ?? {}, minuteRows }));
   });
 
   api.get('/analyze/portfolio', async (c) => {

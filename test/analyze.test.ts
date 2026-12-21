@@ -454,3 +454,40 @@ test('analyze route: trường liquidity/relativeToIndex có mặt trong respons
   assert.ok('avgDailyValue20Billion' in (body.liquidity as Record<string, unknown>));
   assert.ok('relativeToIndex' in body);
 });
+
+test('GET /api/analyze/market: intraday của chỉ số có mặt khi có nến phút — pace toàn thị trường', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  const minutes = minuteUdfToday();
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    const resolution = url.searchParams.get('resolution');
+    if (resolution === '1D') return { body: udf(Array.from({ length: 150 }, (_, i) => 1200 + i * 2)) };
+    return { body: minutes };
+  });
+  fake.stub('/price/VNINDEX/secdef', { body: [{ boardId: 'G1', marketId: 'INDEX', basicPrice: 1500 }] });
+  const r = await get('/api/analyze/market');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.ok('intraday' in body, 'market analysis có trường intraday');
+  const intraday = body.intraday as Record<string, unknown> | null;
+  assert.ok(intraday !== null, 'có nến phút thì không null');
+  assert.match(intraday.date as string, /^\d{8}$/);
+  assert.ok(Array.isArray(intraday.notes));
+});
+
+test('GET /api/analyze/market: lỗi nến phút chỉ số vẫn trả regime, intraday null', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    if (url.searchParams.get('resolution') === '1D') return { body: udf(Array.from({ length: 150 }, (_, i) => 1200 + i * 2)) };
+    return { status: 500, body: {} };
+  });
+  fake.stub('/price/VNINDEX/secdef', { body: [{ boardId: 'G1', marketId: 'INDEX', basicPrice: 1500 }] });
+  const r = await get('/api/analyze/market');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.intraday, null);
+  assert.equal(body.regime, 'uptrend', 'thiếu nến phút không ảnh hưởng phân tích chính');
+});

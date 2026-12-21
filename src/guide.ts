@@ -343,7 +343,7 @@ GET  /api/stocks/{mã}/orderbook   → {"asks": [{"price","qty"}...], "bids": [.
 GET  /api/stocks/{mã}/profile     → thông tin niêm yết
 GET  /api/stocks/{mã}/investors   → giao dịch khối ngoại
 GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"score", "label", "components", "riskFlags", "indicators", "limits", "patterns", "weeklyTrend", "history", "session"} — 422 khi thiếu nến
-GET  /api/analyze/market           → trạng thái VNINDEX: {"regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session"}
+GET  /api/analyze/market           → trạng thái VNINDEX: {"regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session", "intraday"} — intraday là gap/pace khối lượng TOÀN THỊ TRƯỜNG phiên hiện tại
 GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "cashWeightPct"}
 GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"shares", "rawShares", "capital", "actualRisk", "rewardRiskRatio", "notes"} — thuần toán, không gọi DNSE
 GET  /api/index/{VNINDEX|VN30|HNXINDEX|HNX30|UPCOM}[/chart?...]

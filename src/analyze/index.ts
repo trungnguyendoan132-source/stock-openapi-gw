@@ -256,6 +256,8 @@ export interface MarketAnalysis {
   };
   riskFlags: string[];
   session: SessionContext;
+  /** Ngữ cảnh intraday của chỉ số (gap, pace khối lượng toàn thị trường) — null khi không có nến phút */
+  intraday: IntradayContext | null;
   barCount: number;
   disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định';
 }
@@ -264,7 +266,7 @@ export interface MarketAnalysis {
  * Trạng thái thị trường từ chart ngày của chỉ số + độ rộng (nếu indexInfo có).
  * Regime: uptrend khi giá trên MA20 và MA20 trên MA50; downtrend ngược lại; còn lại sideways.
  */
-export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, opts: { now?: Date; live?: LiveSessionInput } = {}): MarketAnalysis {
+export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, opts: { now?: Date; live?: LiveSessionInput; minuteRows?: MinuteRow[] | null } = {}): MarketAnalysis {
   const now = opts.now ?? new Date();
   const live = opts.live ?? {};
   const bars = barsOf(chart);
@@ -322,6 +324,9 @@ export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartRe
     },
     riskFlags: flags,
     session: sessionContext(now, live),
+    intraday: opts.minuteRows
+      ? intradayContext(opts.minuteRows, datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close, volume: d.bar.volume })), now)
+      : null,
     barCount: bars.length,
     disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định',
   };
