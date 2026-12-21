@@ -15,7 +15,7 @@ export const FEATURE_COMMANDS: Record<Feature, readonly string[]> = {
   index: ['index VNINDEX'], 'index-chart': ['index VNINDEX day'],
   investors: ['investors'],
   analyze: ['analyze', 'market-scan', 'portfolio-scan', 'size'],
-  balance: ['balance'], cash: ['cash'], history: ['history'],
+  balance: ['balance', 'loans'], cash: ['cash'], history: ['history'],
   orders: ['orders', 'fills', 'order-status'], available: ['available'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
   otp: ['otp-status', 'otp-email', 'otp-verify', 'otp-smart'],
 };
@@ -213,10 +213,12 @@ UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. L
 - Lệnh thị giá (MP) chỉ có trong phiên khớp liên tục. Ngoài phiên liên tục dùng ato/atc hoặc limit.
 - Cổ phiếu mua về tài khoản sau T+2 (hai ngày giao dịch) — bán được khi cổ phiếu về. Tiền bán về sau T+2.
   sellableQty trong balance là số bán được ngay; cổ phiếu chờ về chưa bán được.
+  loans trả warnings khi khoản vay sắp đáo hạn (≤7 ngày) hoặc QUÁ HẠN — quá hạn chịu lãi phạt cao và có thể bị force sell, phải nhắc user xử lý ngay. User dùng margin mà hỏi "có nên giữ tiếp không" thì luôn đọc loans trước đã.
 
 ### Tài khoản (quyền balance)
 python3 stock_openapi_gw.py balance                     danh mục: mã, số lượng, bán được (sellableQty), giá vốn, lãi/lỗ
 python3 stock_openapi_gw.py cash                        số dư tiền và sức mua
+python3 stock_openapi_gw.py loans                       khoản vay margin: dư nợ, lãi suất %/năm, ngày đáo hạn, warnings sắp/quá hạn
 python3 stock_openapi_gw.py history [--from 20261101] [--to 20261211]   lịch sử lệnh mọi trạng thái (mặc định 30 ngày)
 
 ### Đặt lệnh (quyền buy·sell — luôn xem trước, xin duyệt, rồi mới --confirm)

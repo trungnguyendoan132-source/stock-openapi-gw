@@ -179,6 +179,40 @@ export interface Holding {
   profitRate: number | null;
 }
 
+/** Khoản vay margin một dòng — GET /api/loans */
+export interface LoanRow {
+  /** Mã chứng khoán liên kết vị thế vay — null khi vay không gắn mã cụ thể */
+  code: string | null;
+  /** Dư nợ gốc ban đầu (đồng) */
+  principal: number | null;
+  /** Dư nợ gốc còn lại (đồng) */
+  remainPrincipal: number | null;
+  /** Lãi vay còn lại chưa trả (đồng) */
+  remainInterest: number | null;
+  /** Lãi suất danh nghĩa, PHẦN TRĂM/năm (0.115 của DNSE → 11.5) */
+  interestRatePct: number | null;
+  /** Lãi suất quá hạn, phần trăm/năm — mức phạt khi không đáo hạn đúng hẹn */
+  overdueInterestRatePct: number | null;
+  /** Ngày giải ngân YYYY-MM-DD */
+  disbursementDate: string | null;
+  /** Ngày đến hạn YYYY-MM-DD */
+  dueDate: string | null;
+  /** Số ngày còn lại tới đáo hạn theo giờ VN — âm nghĩa là ĐÃ QUÁ HẠN; null khi thiếu dueDate */
+  daysToDue: number | null;
+  overdue: boolean;
+}
+
+/** GET /api/loans: danh sách khoản vay margin kèm cảnh báo đáo hạn */
+export interface LoansResult {
+  loans: LoanRow[];
+  /** Tổng dư nợ gốc còn lại mọi khoản (đồng) — null khi không có khoản nào đọc được số */
+  totalRemainPrincipal: number | null;
+  totalRemainInterest: number | null;
+  /** Cảnh báo nghiệp vụ tiếng Việt: sắp đáo hạn (≤7 ngày), đã quá hạn — rỗng khi không có gì đáng lo */
+  warnings: string[];
+  note: string;
+}
+
 /** GET /api/balance */
 export interface BalanceResult {
   totals: BalanceTotals;

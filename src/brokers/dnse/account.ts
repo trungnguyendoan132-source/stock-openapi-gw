@@ -10,8 +10,7 @@
 
 import type { AvailableQuery } from '../../input.ts';
 import type {
-  AvailableResult, BalanceResult, FillRow, FillsOnResult, Holding, OrderListResult, OrderRow, OrderStatusResult, OrderStatusWord,
-} from '../results.ts';
+  AvailableResult, BalanceResult, FillRow, FillsOnResult, Holding, OrderListResult, OrderRow, OrderStatusResult, OrderStatusWord, LoanRow, LoansResult } from '../results.ts';
 import type { DnseClient } from './client.ts';
 import { DnseError, unreadable } from './errors.ts';
 import type { DnseCreds } from './index.ts';
@@ -325,5 +324,74 @@ export async function orderStatus(ctx: Ctx, orderNo: string, _code: string): Pro
     filledQty,
     remainingQty: numOf(row, 'leaveQuantity') ?? (orderQty !== null && filledQty !== null ? orderQty - filledQty : null),
     filledPrice: numOf(row, 'averagePrice', 'avgPrice', 'filledPrice') || null,
+  };
+}
+
+// ── Khoản vay margin ─────────────────────────────────
+
+/** Ngày hôm nay theo giờ VN (UTC+7), YYYY-MM-DD */
+function todayVn(): string {
+  return new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+}
+
+function daysBetween(fromIso: string, toIso: string): number {
+  return Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 86400_000);
+}
+
+/**
+ * GET /api/loans: khoản vay margin của tiểu khoản.
+ * Giá trị cốt lõi không phải liệt kê mà là CẢNH BÁO: sắp đáo hạn (≤7 ngày) và quá hạn —
+ * lãi phạt quá hạn DNSE cao hơn nhiều lãi thường (spec ví dụ: 11.5% thường vs 18% quá hạn).
+ */
+export async function loans(ctx: Ctx): Promise<LoansResult> {
+  const acc = await accountNo(ctx);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET', path: `/accounts/${acc}/loans`, query: { marketType: MARKET, pageSize: '100' },
+  });
+  const list = rows(r, 'loans', 'data', 'items');
+  const today = todayVn();
+  const out: LoanRow[] = [];
+  for (const raw of list) {
+    const row = asRow(raw);
+    const dueDate = str(row.dueDate) ?? str(row.due_date) ?? null;
+    const disbDate = str(row.disbursementDate) ?? str(row.disbursement_date) ?? null;
+    const rate = numOf(row, 'interestRate', 'interest_rate');
+    const overdueRate = numOf(row, 'overdueInterestRate', 'overdue_interest_rate');
+    const daysToDue = dueDate ? daysBetween(today, dueDate) : null;
+    out.push({
+      code: str(row.symbol)?.toUpperCase() ?? null,
+      principal: numOf(row, 'principal', 'initialPrincipal'),
+      remainPrincipal: numOf(row, 'remainPrincipal', 'remain_principal', 'outstandingPrincipal'),
+      remainInterest: numOf(row, 'remainInterest', 'remain_interest', 'accruedInterest'),
+      interestRatePct: rate !== null ? rate * 100 : null,
+      overdueInterestRatePct: overdueRate !== null ? overdueRate * 100 : null,
+      disbursementDate: disbDate,
+      dueDate,
+      daysToDue,
+      overdue: daysToDue !== null && daysToDue < 0,
+    });
+  }
+  const sum = (f: (l: LoanRow) => number | null): number | null => {
+    const vals = out.map(f).filter((v): v is number => v !== null);
+    return vals.length ? vals.reduce((s, v) => s + v, 0) : null;
+  };
+  const warnings: string[] = [];
+  for (const l of out) {
+    const tag = l.code ?? 'không rõ mã';
+    const money = l.remainPrincipal !== null ? `${Math.round(l.remainPrincipal).toLocaleString('vi-VN')}đ` : 'dư nợ không rõ';
+    if (l.overdue) {
+      warnings.push(`QUÁ HẠN: khoản vay ${tag} (${money}) đã quá đáo hạn ${Math.abs(l.daysToDue!)} ngày — đang chịu lãi phạt${l.overdueInterestRatePct !== null ? ` ${l.overdueInterestRatePct}%/năm` : ''}, DNSE có thể force sell bất cứ lúc nào. Phải xử lý ngay.`);
+    } else if (l.daysToDue !== null && l.daysToDue <= 7) {
+      warnings.push(`sắp đáo hạn: khoản vay ${tag} (${money}) đáo hạn sau ${l.daysToDue} ngày (${l.dueDate}) — chuẩn bị tiền trả hoặc bán bớt, quá hạn sẽ chịu lãi phạt${l.overdueInterestRatePct !== null ? ` ${l.overdueInterestRatePct}%/năm` : ''}`);
+    }
+  }
+  return {
+    loans: out,
+    totalRemainPrincipal: sum((l) => l.remainPrincipal),
+    totalRemainInterest: sum((l) => l.remainInterest),
+    warnings,
+    note: out.length === 0
+      ? 'không có khoản vay margin nào — tài khoản đang dùng tiền mặt thuần'
+      : `${out.length} khoản vay margin — lãi suất danh nghĩa tính theo năm, đáo hạn không trả sẽ chuyển lãi phạt quá hạn và có thể bị force sell`,
   };
 }

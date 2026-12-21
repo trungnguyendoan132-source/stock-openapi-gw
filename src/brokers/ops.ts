@@ -9,7 +9,7 @@
 import type { AmendAction, AvailableQuery, ChartQuery, OrderInput, Query } from '../input.ts';
 import type { PreparedOrder } from '../orders.ts';
 import type {
-  AvailableResult, BalanceResult, FillsOnResult, IndexChartResult, IndexInfoResult, OrderbookResult, OrderListResult, OrderStatusResult,
+  AvailableResult, BalanceResult, LoansResult, FillsOnResult, IndexChartResult, IndexInfoResult, OrderbookResult, OrderListResult, OrderStatusResult,
   SearchStocksResult, StockChartResult, StockInfoResult, StockProfileResult,
 } from './results.ts';
 import type { OpCtx } from './types.ts';
@@ -58,6 +58,8 @@ export interface Ops<C = unknown> {
   /** code: mã chỉ số nguyên văn, q: chart query route đã đọc (như stockChart) */
   indexChart: (ctx: OpCtx<C>, code: string, q: ChartQuery) => Promise<IndexChartResult>;
   balance: (ctx: OpCtx<C>) => Promise<BalanceResult>;
+  /** Khoản vay margin kèm cảnh báo đáo hạn/quá hạn */
+  loans: (ctx: OpCtx<C>) => Promise<LoansResult>;
   cash: (ctx: OpCtx<C>) => Promise<unknown>;
   /** Lịch sử lệnh theo khoảng ngày (mọi trạng thái, kể cả chưa khớp) */
   orderHistory: (ctx: OpCtx<C>, q: Query, today: string) => Promise<unknown>;

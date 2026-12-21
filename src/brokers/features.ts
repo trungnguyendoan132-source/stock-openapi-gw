@@ -36,7 +36,7 @@ export const FEATURE_OPS: Record<Feature, readonly (keyof Ops)[]> = {
   'index-chart': ['indexChart'],
   investors: ['stockInvestors'],
   analyze: ['stockChart', 'stockInfo', 'indexChart', 'indexInfo', 'balance', 'stockInvestors', 'liveSession'],
-  balance: ['balance'],
+  balance: ['balance', 'loans'],
   cash: ['cash'],
   history: ['orderHistory'],
   orders: ['openOrders', 'filledOrders', 'fillsOn', 'orderStatus'],
