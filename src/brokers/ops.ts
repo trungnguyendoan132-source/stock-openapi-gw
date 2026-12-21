@@ -9,7 +9,7 @@
 import type { AmendAction, AvailableQuery, ChartQuery, OrderInput, Query } from '../input.ts';
 import type { PreparedOrder } from '../orders.ts';
 import type {
-  AvailableResult, BalanceResult, LoansResult, CorporateActionsResult, FillsOnResult, IndexChartResult, IndexInfoResult, OrderbookResult, OrderListResult, OrderStatusResult,
+  AvailableResult, BalanceResult, LoansResult, CorporateActionsResult, LoanPackageInfo, FillsOnResult, IndexChartResult, IndexInfoResult, OrderbookResult, OrderListResult, OrderStatusResult,
   SearchStocksResult, StockChartResult, StockInfoResult, StockProfileResult,
 } from './results.ts';
 import type { OpCtx } from './types.ts';
@@ -70,6 +70,12 @@ export interface Ops<C = unknown> {
   /** orderNo: mã lệnh nguyên văn, code: mã chứng khoán nguyên văn (đọc mã lệnh trước) */
   orderStatus: (ctx: OpCtx<C>, orderNo: string, code: string) => Promise<OrderStatusResult>;
   available: (ctx: OpCtx<C>, q: AvailableQuery) => Promise<AvailableResult>;
+  /**
+   * Gói vay của một mã trên tiểu khoản (tùy chọn, best-effort): tỷ lệ ký quỹ/lãi vay/ngưỡng
+   * call margin/force sell + phí giao dịch thật của tài khoản. Mã chỉ có gói tiền mặt
+   * (initialRate = 1) là không được margin. null khi không lấy được.
+   */
+  loanPackages?: (ctx: OpCtx<C>, code: string) => Promise<LoanPackageInfo[] | null>;
   /** Session mua/bán của công ty. Xem trước/chống trùng/ghi log/gửi một lần là placeOrder của src/orders.ts */
   beginOrder: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<OrderSession>;
   /**
@@ -77,7 +83,7 @@ export interface Ops<C = unknown> {
    * Trả biên trần/sàn/tham chiếu hôm nay khi đọc được (đồng) — đưa vào câu trả lời xem trước cho agent tham khảo.
    * Lỗi mạng khi tra biên KHÔNG được ném: trả null phần biên, lệnh vẫn xem trước được (confirm sẽ kiểm lại).
    */
-  validateOrder?: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null } | null>;
+  validateOrder?: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null; buyingFeeRate?: number | null; sellingFeeRate?: number | null } | null>;
   /**
    * Trạng thái phiên THẬT từ sàn (tùy chọn, best-effort): sessionId của bảng lô chẵn + hôm nay có phải ngày giao dịch.
    * null khi không lấy được — caller rơi về logic phiên theo giờ. Không được ném lỗi mạng.

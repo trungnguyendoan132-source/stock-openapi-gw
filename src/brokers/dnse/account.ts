@@ -182,7 +182,12 @@ export interface LoanPackage {
   id: number;
   name: string;
   initialRate: number | null;
+  interestRate: number | null;
+  maintenanceRate: number | null;
+  liquidRate: number | null;
   type: string | null;
+  buyingFeeRate: number | null;
+  sellingFeeRate: number | null;
 }
 
 /** Danh sách gói vay của mã: { loanPackages: [...] }. Gói "tiền mặt" (không margin) thường initialRate = 1 */
@@ -194,7 +199,17 @@ export async function loanPackages(ctx: Ctx, accountNo: string, symbol: string):
   if (!Array.isArray(arr)) throw unreadable(200);
   return arr.map((x) => {
     const row = asRow(x);
-    return { id: num(row.id) ?? -1, name: str(row.name) ?? '', initialRate: numOf(row, 'initialRate'), type: str(row.type) };
+    return {
+      id: num(row.id) ?? -1,
+      name: str(row.name) ?? '',
+      initialRate: numOf(row, 'initialRate'),
+      interestRate: numOf(row, 'interestRate'),
+      maintenanceRate: numOf(row, 'maintenanceRate'),
+      liquidRate: numOf(row, 'liquidRate'),
+      type: str(row.type),
+      buyingFeeRate: numOf(row, 'brokerFirmBuyingFeeRate'),
+      sellingFeeRate: numOf(row, 'brokerFirmSellingFeeRate'),
+    };
   }).filter((p) => p.id >= 0);
 }
 

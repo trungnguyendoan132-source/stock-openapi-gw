@@ -241,6 +241,11 @@ def analyze_stock(code):
     return _call("GET", "/analyze/stocks/" + _q(code))
 
 
+def packages(code):
+    """GET /api/stocks/{code}/packages: gói vay của mã — marginable, tỷ lệ vay/lãi, phí thật tài khoản."""
+    return api("GET", f"/api/stocks/{code.upper()}/packages")
+
+
 def session():
     """GET /api/session: trạng thái phiên hiện tại — tên phiên, giờ VN, thao tác được/không được."""
     return api("GET", "/api/session")
@@ -487,6 +492,8 @@ def _run(cmd, rest, opts):
         return scan_codes(rest)
     if cmd == "session" and not rest:
         return session()
+    if cmd == "packages" and len(rest) == 1:
+        return packages(rest[0])
     if cmd == "size" and len(rest) == 3:
         entry, stop, risk = _ints(rest, "size 25500 24000 10000000")
         target = opts.get("--target")

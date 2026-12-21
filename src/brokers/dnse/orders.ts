@@ -13,7 +13,7 @@
 import { InputError, isPrice, parseConfirm, type AmendAction, type OrderInput } from '../../input.ts';
 import type { OrderSession } from '../ops.ts';
 import type { PreparedOrder } from '../../orders.ts';
-import { loanPackages, orderStatus, pickCashPackage, sideOf } from './account.ts';
+import { loanPackages, orderStatus, pickCashPackage, sideOf, type LoanPackage } from './account.ts';
 import { searchListing } from './listing.ts';
 import { DnseError } from './errors.ts';
 import { asRow, liveSession, numOf, stockChart, str, type MarketCtx as Ctx, vnd } from './market.ts';
@@ -117,19 +117,40 @@ export function orderTypeViolation(code: string, type: string, qty: number): str
 }
 
 /** Gói vay cho lệnh: cache theo user+mã trong phiên (gói ít khi đổi). Cho phép body ghi đè */
-export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, number | null>) {
+export interface LoanCacheEntry {
+  /** id gói tiền mặt được chọn — null khi không lấy được */
+  id: number | null;
+  /** toàn bộ gói vay của mã — phí thật/tỷ lệ margin nằm ở đây */
+  packages: LoanPackage[] | null;
+}
+
+/** Tải + cache gói vay theo user+mã. Lỗi mạng cache cả null — cùng ngữ nghĩa picker cũ: để DNSE báo lỗi khi đặt */
+async function loadLoanPackages(ctx: Ctx, cache: Map<string, LoanCacheEntry>, symbol: string): Promise<LoanCacheEntry> {
+  const key = `${ctx.user.id}\n${symbol}`;
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  let entry: LoanCacheEntry = { id: null, packages: null };
+  try {
+    const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
+    const packages = await loanPackages(ctx, acc, symbol);
+    entry = { id: pickCashPackage(packages), packages };
+  } catch {
+    // giữ null — để DNSE báo lỗi khi đặt, thông điệp rõ hơn là đoán
+  }
+  cache.set(key, entry);
+  return entry;
+}
+
+export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, LoanCacheEntry>) {
   return async (_ctx: Ctx, symbol: string): Promise<number | null> => {
-    const key = `${ctx.user.id}\n${symbol}`;
-    if (cache.has(key)) return cache.get(key)!;
-    let picked: number | null = null;
-    try {
-      const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
-      picked = pickCashPackage(await loanPackages(ctx, acc, symbol));
-    } catch {
-      picked = null; // để DNSE báo lỗi khi đặt — thông điệp rõ hơn là đoán
-    }
-    cache.set(key, picked);
-    return picked;
+    return (await loadLoanPackages(ctx, cache, symbol)).id;
+  };
+}
+
+/** Liệt kê gói vay — dùng chung cache với picker nên validate không gọi DNSE thêm lần nào */
+export function makeLoanPackageLister(ctx: Ctx, cache: Map<string, LoanCacheEntry>) {
+  return async (symbol: string): Promise<LoanPackage[] | null> => {
+    return (await loadLoanPackages(ctx, cache, symbol)).packages;
   };
 }
 
@@ -160,7 +181,8 @@ async function ppseOf(ctx: Ctx, loanPicker: (ctx: Ctx, symbol: string) => Promis
 
 export async function validateDnseOrder(
   ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>,
-): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null } | null> {
+  loanLister?: (symbol: string) => Promise<LoanPackage[] | null>,
+): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null; buyingFeeRate?: number | null; sellingFeeRate?: number | null } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
 
@@ -226,8 +248,26 @@ export async function validateDnseOrder(
     const values = rows.slice(-20).map((r) => (r.close ?? 0) * (r.volume ?? 0)).filter((v) => v > 0);
     if (values.length >= 5) avgDailyValue = values.reduce((s, v) => s + v, 0) / values.length;
   }
-  return band !== null || ppBuy !== null || avgDailyValue !== null
-    ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue }
+  // Phí giao dịch THẬT của tài khoản theo gói tiền mặt mặc định (brokerFirmBuying/SellingFeeRate).
+  // Cache hit gần như chắc chắn vì ppseOf/loanPicker đã load gói vay trong chính validation này —
+  // không tốn thêm request DNSE. Lệnh override loanPackageId có thể theo gói khác — preview ghi chú điều đó.
+  let buyingFeeRate: number | null = null;
+  let sellingFeeRate: number | null = null;
+  if (loanLister) {
+    try {
+      const packages = await loanLister(order.code);
+      if (packages !== null && packages.length > 0) {
+        const cashId = pickCashPackage(packages);
+        const cash = packages.find((pkg) => pkg.id === cashId) ?? null;
+        buyingFeeRate = cash?.buyingFeeRate ?? null;
+        sellingFeeRate = cash?.sellingFeeRate ?? null;
+      }
+    } catch {
+      // best-effort — thiếu phí thật thì preview rơi về con số ước tính như trước
+    }
+  }
+  return band !== null || ppBuy !== null || avgDailyValue !== null || buyingFeeRate !== null
+    ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue, buyingFeeRate, sellingFeeRate }
     : null;
 }
 

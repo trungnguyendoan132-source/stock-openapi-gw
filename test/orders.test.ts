@@ -447,6 +447,34 @@ test('phiên liên tục (sessionId 40) thì hủy/sửa bình thường', async
   assert.equal(r.status, 200, JSON.stringify(await r.json()));
 });
 
+test('costs dùng phí môi giới THẬT từ loan-packages khi DNSE trả fee rate', async () => {
+  const { post, fake } = setup();
+  // gói tiền mặt có phí thật 0.045% mỗi chiều — khác hẳn ước đoán 0.1-0.25%
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/loan-packages`, {
+    body: { loanPackages: [
+      { id: 1, name: 'GD Tiền mặt', initialRate: 1, interestRate: 0.125, type: 'M', brokerFirmBuyingFeeRate: 0.00045, brokerFirmSellingFeeRate: 0.00045 },
+    ] },
+  });
+  // bán 100cp giá 25.000 = 2.500.000đ: thuế 2.500 + phí 1.125 → netAfterAll 2.496.375
+  const r = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 25000 });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()).slice(0, 300));
+  const body: any = await r.json();
+  assert.equal(body.costs.brokerFee, 1125, 'phí thật 0.045% của 2.5tr');
+  assert.equal(body.costs.brokerFeePct, 0.045);
+  assert.equal(body.costs.netAfterAll, 2500000 - 2500 - 1125);
+  assert.match(body.costs.note, /con số thật/);
+});
+
+test('costs không có fee rate thì rơi về ước đoán như cũ, brokerFee null', async () => {
+  const { post } = setup();
+  // fixture pipeline mặc định không có brokerFirm fee rate
+  const r = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 25000 });
+  const body: any = await r.json();
+  assert.equal(body.costs.brokerFee, null);
+  assert.equal(body.costs.netAfterAll, null);
+  assert.match(body.costs.note, /0.1-0.25%/);
+});
+
 // ── Trading token bắt buộc ───────────────────────────
 
 test('thiếu trading token (chưa OTP) thì lệnh không gửi, thông điệp hướng dẫn OTP', async () => {

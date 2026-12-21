@@ -222,12 +222,26 @@ export async function placeOrder<C>(
     const estimatedValue = basePrice !== null ? order.qty * basePrice : null;
     // Thuế bán 0.1% trên giá trị khớp là CỐ ĐỊNH theo luật (thuế TNCN chuyển nhượng chứng khoán) — con số chính xác,
     // không phải ước đoán. Phí môi giới thì theo gói tài khoản nên chỉ ghi chú, không bịa số.
+    // Phí môi giới THẬT của tài khoản theo gói tiền mặt mặc định (DNSE trả brokerFirmBuying/SellingFeeRate
+    // trong loan-packages). Có số thật thì tính luôn — không còn phải ước đoán 0.1-0.25%.
+    // Lệnh override loanPackageId có thể theo gói khác — ghi chú nói rõ phí đang theo gói mặc định.
+    const feeRate = side === 'buy' ? (limits?.buyingFeeRate ?? null) : (limits?.sellingFeeRate ?? null);
+    const brokerFee = estimatedValue !== null && feeRate !== null ? Math.round(estimatedValue * feeRate) : null;
     const costs = estimatedValue !== null ? {
       sellTax: side === 'sell' ? Math.round(estimatedValue * 0.001) : 0,
+      brokerFee,
+      brokerFeePct: feeRate !== null ? Math.round(feeRate * 100000) / 1000 : null,
       netBeforeFees: side === 'sell' ? estimatedValue - Math.round(estimatedValue * 0.001) : estimatedValue,
-      note: side === 'sell'
-        ? 'netBeforeFees là tiền thực nhận sau thuế 0.1% (cố định theo luật) nhưng chưa trừ phí môi giới theo gói tài khoản (thường 0.1-0.25%)'
-        : 'chưa gồm phí môi giới theo gói tài khoản (thường 0.1-0.25%) — lệnh mua không chịu thuế',
+      netAfterAll: brokerFee !== null
+        ? (side === 'sell' ? estimatedValue - Math.round(estimatedValue * 0.001) - brokerFee : estimatedValue + brokerFee)
+        : null,
+      note: brokerFee !== null
+        ? side === 'sell'
+          ? `netAfterAll là tiền thực nhận sau thuế 0.1% (cố định theo luật) VÀ phí môi giới ${Math.round(feeRate! * 100000) / 1000}% của tài khoản — con số thật theo gói tiền mặt mặc định, không phải ước đoán`
+          : `netAfterAll là tổng tiền phải có gồm phí môi giới ${Math.round(feeRate! * 100000) / 1000}% của tài khoản (theo gói tiền mặt mặc định) — lệnh mua không chịu thuế`
+        : side === 'sell'
+          ? 'netBeforeFees là tiền thực nhận sau thuế 0.1% (cố định theo luật) nhưng chưa trừ phí môi giới theo gói tài khoản (thường 0.1-0.25%)'
+          : 'chưa gồm phí môi giới theo gói tài khoản (thường 0.1-0.25%) — lệnh mua không chịu thuế',
     } : null;
 
     // Tỷ trọng sức mua mà lệnh chiếm — cảnh báo tập trung: typo thêm một số 0 là all-in tài khoản,

@@ -465,6 +465,48 @@ export function createApp(deps: Deps) {
     return c.json(await op(ctx(c), code));
   });
 
+  /**
+   * GET /api/stocks/:code/packages — gói vay của mã trên tiểu khoản: marginable, tỷ lệ vay/lãi,
+   * ngưỡng call margin/force sell, phí giao dịch thật của tài khoản.
+   * Agent cần trước khi: chọn loanPackageId override, tư vấn margin, hoặc tính chi phí thật của lệnh.
+   */
+  api.get('/stocks/:code/packages', async (c) => {
+    const op = opOf(c, 'available', 'loanPackages');
+    requirePermission(c.get('user'), 'balance');
+    const code = symbolOf(c);
+    const packages = await op(ctx(c), code);
+    if (packages === null) {
+      return c.json({ code, packages: null, note: `không lấy được gói vay cho ${code} — mã không giao dịch trên tiểu khoản này hoặc DNSE lỗi; thử lại sau` }, 200);
+    }
+    const isCash = (r: number | null) => r !== null && r >= 0.999;
+    const marginable = packages.some((pkg) => !isCash(pkg.initialRate));
+    const cashPackage = packages.find((pkg) => /tiền mặt|tien mat|cash/i.test(pkg.name)) ?? packages.find((pkg) => isCash(pkg.initialRate)) ?? null;
+    return c.json({
+      code,
+      marginable,
+      cashPackageId: cashPackage?.id ?? null,
+      packages: packages.map((pkg) => ({
+        ...pkg,
+        /** vay được bao nhiêu % giá trị vị thế: initialRate 0.5 = vay 50% */
+        marginLoanPct: pkg.initialRate !== null && pkg.initialRate < 1 ? Math.round((1 - pkg.initialRate) * 1000) / 10 : 0,
+        interestRatePctYear: pkg.interestRate !== null ? Math.round(pkg.interestRate * 10000) / 100 : null,
+        maintenanceRatePct: pkg.maintenanceRate !== null ? Math.round(pkg.maintenanceRate * 1000) / 10 : null,
+        liquidRatePct: pkg.liquidRate !== null ? Math.round(pkg.liquidRate * 1000) / 10 : null,
+        buyingFeePct: pkg.buyingFeeRate !== null ? Math.round(pkg.buyingFeeRate * 100000) / 1000 : null,
+        sellingFeePct: pkg.sellingFeeRate !== null ? Math.round(pkg.sellingFeeRate * 100000) / 1000 : null,
+      })),
+      notes: [
+        marginable
+          ? `${code} ĐƯỢC margin — gói vay có initialRate < 1: marginLoanPct là % giá trị được vay (phần còn lại là tiền mặt tối thiểu)`
+          : `${code} KHÔNG được margin trên tiểu khoản này (chỉ có gói tiền mặt) — mua bằng margin sẽ bị DNSE từ chối`,
+        'initialRate là tỷ lệ tiền mặt tối thiểu: 1 = tiền mặt 100% (không vay), 0.5 = vay được 50% giá trị vị thế',
+        'maintenanceRatePct là ngưỡng tỷ lệ ký quỹ duy trì — tài khoản chạm ngưỡng này bị call margin; liquidRatePct là ngưỡng bị bán giải chấp (force sell) không cần báo trước',
+        'buyingFeePct/sellingFeePct là phí giao dịch THẬT của tài khoản theo gói — dùng thay cho ước tính 0.1-0.25% khi tính chi phí lệnh',
+        'đặt lệnh mặc định server trung gian tự chọn gói tiền mặt; override bằng loanPackageId trong body buy/sell nếu user muốn vay margin',
+      ],
+    });
+  });
+
   api.get('/stocks/:code/investors', async (c) => {
     const op = opOf(c, 'investors', 'stockInvestors');
     requirePermission(c.get('user'), 'info');

@@ -49,6 +49,7 @@ const TABLE: Row[] = [
   { method: 'GET', route: '/api/stocks/:code/orderbook', feature: 'orderbook', validates: 'info; mã VN', requests: [{ path: '/api/stocks/HPG/orderbook', op: 'orderbook' }] },
   { method: 'GET', route: '/api/stocks/:code/profile', feature: 'profile', validates: 'info; mã VN', requests: [{ path: '/api/stocks/HPG/profile', op: 'stockProfile' }] },
   { method: 'GET', route: '/api/stocks/:code/investors', feature: 'investors', validates: 'info; mã VN', requests: [{ path: '/api/stocks/HPG/investors', op: 'stockInvestors' }] },
+  { method: 'GET', route: '/api/stocks/:code/packages', feature: 'available', validates: 'balance; mã VN', requests: [{ path: '/api/stocks/HPG/packages', op: 'loanPackages' }] },
   { method: 'GET', route: '/api/index/:code', feature: 'index', validates: 'info; mã chỉ số theo bảng index', requests: [{ path: '/api/index/VNINDEX', op: 'indexInfo' }] },
   { method: 'GET', route: '/api/analyze/stocks/:code', feature: 'analyze', validates: 'info; mã VN', requests: [{ path: '/api/analyze/stocks/HPG', op: 'stockChart' }] },
   { method: 'GET', route: '/api/analyze/market', feature: 'analyze', validates: 'info', requests: [{ path: '/api/analyze/market', op: 'indexChart' }] },

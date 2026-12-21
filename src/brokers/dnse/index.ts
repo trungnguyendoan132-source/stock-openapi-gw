@@ -11,7 +11,7 @@ import { vnCompactDate } from '../../input.ts';
 import { sha256 } from '../../store.ts';
 import { FEATURES, type Feature, type FeatureTable } from '../features.ts';
 import type { Broker, OpCtx } from '../types.ts';
-import { available, balance, filledOrders, fillsOn, loans, corporateActions, openOrders, orderHistory, orderStatus, cash } from './account.ts';
+import { available, balance, filledOrders, fillsOn, loans, corporateActions, openOrders, orderHistory, orderStatus, cash, loanPackages } from './account.ts';
 import type { DnseClient } from './client.ts';
 import {
   indexChart, indexInfo, orderbook, parseIndexCode, searchStocks, stockChart, stockInfo, stockInvestors, stockProfile, type MarketCtx,
@@ -19,7 +19,7 @@ import {
   auctionInfo,
 } from './market.ts';
 import { ACCOUNT_NO, decodeKeyPart, DNSE_KEY_FORMAT_MESSAGE, dnseOnboarding } from './onboarding.ts';
-import { amendOrder, beginOrder, makeLoanPackagePicker, validateDnseOrder, type DnseFillTiming } from './orders.ts';
+import { amendOrder, beginOrder, makeLoanPackageLister, makeLoanPackagePicker, validateDnseOrder, type DnseFillTiming, type LoanCacheEntry } from './orders.ts';
 
 export { DNSE_KEY_FORMAT_MESSAGE } from './onboarding.ts';
 
@@ -70,7 +70,7 @@ export function dnseBroker(deps: DnseBrokerDeps): Broker<DnseCreds> {
   const { client } = deps;
   const now = deps.now ?? Date.now;
   const fillTiming: DnseFillTiming = { waitsMs: deps.fillCheckWaitsMs ?? FILL_CHECK_WAITS_MS, ...FILL_WAIT_TIMING, ...deps.fillWaitTiming };
-  const loanCache = new Map<string, number | null>();
+  const loanCache = new Map<string, LoanCacheEntry>();
   const m = (ctx: OpCtx<DnseCreds>): MarketCtx => ({ client, user: ctx.user, creds: ctx.creds });
   return {
     id: 'dnse',
@@ -137,8 +137,16 @@ export function dnseBroker(deps: DnseBrokerDeps): Broker<DnseCreds> {
         return { valid: true as const, expiresAt: new Date(expiresAt).toISOString(), message: 'User đã duyệt trong app EntradeX. Trading token sẵn sàng, hiệu lực khoảng 8 giờ.' };
       },
       available: (ctx, q) => available(m(ctx), q, makeLoanPackagePicker(m(ctx), loanCache)),
+      loanPackages: async (ctx, code) => {
+        try {
+          const acc = await client.accountNo(ctx.user.id, ctx.creds);
+          return await loanPackages(m(ctx), acc, code);
+        } catch {
+          return null; // best-effort — mã lạ/tiểu khoản lỗi thì null thay vì 5xx
+        }
+      },
       beginOrder: (ctx, side, order) => beginOrder(m(ctx), side, order, fillTiming, makeLoanPackagePicker(m(ctx), loanCache)),
-      validateOrder: (ctx, side, order) => validateDnseOrder(m(ctx), side, order, makeLoanPackagePicker(m(ctx), loanCache)),
+      validateOrder: (ctx, side, order) => validateDnseOrder(m(ctx), side, order, makeLoanPackagePicker(m(ctx), loanCache), makeLoanPackageLister(m(ctx), loanCache)),
       liveSession: (ctx) => liveSession(m(ctx)),
       auctionInfo: (ctx, code) => auctionInfo(m(ctx), code),
       amendOrder: (ctx, action, body) => amendOrder(m(ctx), action, body, makeLoanPackagePicker(m(ctx), loanCache)),

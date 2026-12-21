@@ -16,7 +16,7 @@ export const FEATURE_COMMANDS: Record<Feature, readonly string[]> = {
   investors: ['investors'],
   analyze: ['analyze', 'market-scan', 'portfolio-scan', 'scan', 'size', 'session'],
   balance: ['balance', 'loans', 'rights'], cash: ['cash'], history: ['history'],
-  orders: ['orders', 'fills', 'order-status'], available: ['available'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
+  orders: ['orders', 'fills', 'order-status'], available: ['available', 'packages'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
   otp: ['otp-status', 'otp-email', 'otp-verify', 'otp-smart'],
 };
 
@@ -180,6 +180,7 @@ python3 stock_openapi_gw.py investors HPG [--days 5]    giao dịch khối ngo�
 python3 stock_openapi_gw.py analyze HPG                   phân tích một mã: score -100..+100, label, thành phần điểm, cờ rủi ro
 python3 stock_openapi_gw.py market-scan                   trạng thái thị trường: regime VNINDEX (uptrend/downtrend/sideways), độ rộng
 python3 stock_openapi_gw.py portfolio-scan                quét danh mục của user: cờ tập trung/margin/T+2, score từng vị thế (quyền balance)
+python3 stock_openapi_gw.py packages HPG                        gói vay của mã: marginable hay không, % vay/lãi suất/ngưỡng call margin/force sell, phí giao dịch THẬT của tài khoản — đọc trước khi tư vấn margin hoặc override loanPackageId (quyền balance)
 python3 stock_openapi_gw.py session                           trạng thái phiên hiện tại: tên phiên (ATO/liên tục/ATC/nghỉ...), giờ VN, canAmendOrders/acceptsMarketOrders — đọc trước khi lên kế hoạch giao dịch (quyền info)
 python3 stock_openapi_gw.py scan HPG HSG NKG                quét compact nhiều mã xếp theo score — sàng lọc nhanh trước khi analyze sâu; tối đa 30 mã/lần (quyền info)
 python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG] [--stop-atr 2]
@@ -361,6 +362,7 @@ GET  /api/stocks/{mã}             → giá hiện tại: price/change/changeRat
 GET  /api/stocks/{mã}/chart?period=day|week|minute&unit=5&count=60&date=YYYYMMDD   → {"rows": [...]} mới nhất trước
 GET  /api/stocks/{mã}/orderbook   → {"asks": [{"price","qty"}...], "bids": [...]}
 GET  /api/stocks/{mã}/profile     → thông tin niêm yết
+GET  /api/stocks/{mã}/packages   → gói vay của mã trên tiểu khoản (quyền balance): {"code","marginable","cashPackageId","packages":[{"id","name","initialRate","marginLoanPct","interestRatePctYear","maintenanceRatePct","liquidRatePct","buyingFeePct","sellingFeePct",...}],"notes"} — marginable=false là mã không được margin; buyingFeePct/sellingFeePct là phí THẬT của tài khoản dùng thay ước đoán
 GET  /api/stocks/{mã}/investors   → giao dịch khối ngoại phiên hiện tại; thêm ?days=2..10 cho chuỗi nhiều phiên + trend (streak bán/mua ròng liên tiếp — tín hiệu nền, một phiên lẻ thường là nhiễu)
 GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"code", "name", "price", "changeRate", "score", "label", "components", "riskFlags", "dataNotes", "indicators", "limits", "levels", "patterns", "weeklyTrend", "history", "session", "intraday", "depth", "relativeToIndex", "benchmarkIndex", "liquidity", "volumeProfile", "barCount", "disclaimer"} — 422 khi thiếu nến
 GET  /api/analyze/market[?index=HNXINDEX|UPCOM]  → trạng thái chỉ số (mặc định VNINDEX): {"index", "name", "value", "changeRate", "regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session", "intraday", "bluechip", "barCount", "disclaimer"} — intraday là gap/pace khối lượng TOÀN THỊ TRƯỜNG phiên hiện tại; bluechip là cấu trúc dòng tiền theo vốn hóa (VN30/VNINDEX cho HOSE, HNX30/HNXINDEX cho HNX, UPCOM không có): diff20 = biên độ blue-chip trừ chỉ số chung 20 phiên, dương ≥1.5 là blue-chip dẫn dắt (sóng lành mạnh), âm ≤-1.5 là tiền lan small/midcap (pha đầu cơ, dễ đảo chiều)

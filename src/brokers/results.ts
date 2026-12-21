@@ -277,6 +277,24 @@ export interface AvailableResult extends AvailableQuery {
   withdrawable: number | null;
 }
 
+/** Gói vay của một mã trên tiểu khoản — GET /api/stocks/{mã}/packages */
+export interface LoanPackageInfo {
+  id: number;
+  name: string;
+  /** Tỷ lệ ký quỹ ban đầu: 1 = tiền mặt 100%, 0.5 = được vay 50% giá trị */
+  initialRate: number | null;
+  /** Lãi vay năm (0.125 = 12.5%/năm) */
+  interestRate: number | null;
+  /** Tỷ lệ ký quỹ duy trì — chạm là bị call margin */
+  maintenanceRate: number | null;
+  /** Tỷ lệ xử lý — chạm là bị bán giải chấp (force sell) */
+  liquidRate: number | null;
+  type: string | null;
+  /** Phí giao dịch chiều mua/bán của tài khoản theo gói (0.00045 = 0.045%) — null khi DNSE không trả */
+  buyingFeeRate: number | null;
+  sellingFeeRate: number | null;
+}
+
 /** Lệnh chưa khớp/khớp trong ngày một dòng */
 export interface OrderRow {
   orderNo: string;

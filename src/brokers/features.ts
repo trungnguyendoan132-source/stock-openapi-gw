@@ -40,7 +40,7 @@ export const FEATURE_OPS: Record<Feature, readonly (keyof Ops)[]> = {
   cash: ['cash'],
   history: ['orderHistory'],
   orders: ['openOrders', 'filledOrders', 'fillsOn', 'orderStatus'],
-  available: ['available'],
+  available: ['available', 'loanPackages'],
   order: ['beginOrder', 'validateOrder', 'auctionInfo'],
   amend: ['amendOrder'],
   otp: ['otpStatus', 'otpRequestEmail', 'otpVerify', 'otpSmartHandoff'],
