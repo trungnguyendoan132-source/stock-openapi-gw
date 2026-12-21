@@ -17,9 +17,9 @@ Không HTS, không app chứng khoán — chỉ cần AI agent và tài khoản 
 | Nhóm | Tính năng |
 |---|---|
 | **Thị trường** | Giá hiện tại, chart nến ngày/tuần/phút, dư lệnh (sổ giá), thông tin niêm yết, tìm mã theo tên (1.515 mã HOSE/HNX/UPCOM nhúng sẵn), chỉ số VNINDEX/VN30/HNX/UPCOM, giao dịch khối ngoại |
-| **Decision-support** ⭐ | Phân tích kỹ thuật định lượng một mã (`analyze`): điểm tín hiệu −100…+100 với từng thành phần giải thích được + cờ rủi ro chuyên biệt TTCK VN (sát trần/sàn, RSI quá nóng, phân kỳ độ rộng). Mô hình nến Nhật (doji, hammer, nhấn chìm, sao mai/hôm). Xu hướng khung tuần + cảnh báo phân kỳ đa khung. **Thống kê lịch sử tín hiệu** trên chính mã đó: trạng thái tương tự xảy ra bao nhiêu lần, win rate và lợi suất sau 5/10/20 phiên. Dòng khối ngoại cộng vào điểm. Ngữ cảnh phiên (ATO/liên tục/ATC). Trạng thái thị trường (`market-scan`): regime VNINDEX. Quét danh mục (`portfolio-scan`): cờ tập trung, margin, T+2. Toán size vị thế (`size`): ngân sách rủi ro → số cổ tối đa tròn lô 100 |
-| **Tài khoản** | Danh mục (giá vốn, lãi/lỗ, số bán được ngay sau T+2), số dư tiền, sức mua/bán, lịch sử lệnh, khớp trong ngày |
-| **Giao dịch** | Mua/bán: thị giá (MTL), giới hạn (LO), ATO, ATC — xem trước → duyệt → mới đặt. Sửa lệnh (hủy-thay của DNSE), hủy lệnh. Chống gửi trùng, kiểm khớp sau đặt. Kiểm ngay từ xem trước: biên trần/sàn, bước giá theo sàn (HOSE 10/50/100đ, HNX/UPCOM 100đ, chứng quyền 10đ phẳng), UPCOM chỉ LO, lô lẻ chỉ LO, bán không quá số cổ đã về (T+2). Xem trước kèm ước giá trị lệnh, biên trần/sàn/tham chiếu (`limits`), cảnh báo phiên (ATO/ATC cấm sửa hủy, nghỉ trưa lệnh chờ) |
+| **Decision-support** ⭐ | Phân tích kỹ thuật định lượng một mã (`analyze`): điểm tín hiệu −100…+100 với từng thành phần giải thích được + cờ rủi ro chuyên biệt TTCK VN (sát trần/sàn, RSI quá nóng, phân kỳ độ rộng). Mô hình nến Nhật (doji, hammer, nhấn chìm, sao mai/hôm). Xu hướng khung tuần + cảnh báo phân kỳ đa khung. **Thống kê lịch sử tín hiệu** trên chính mã đó: trạng thái tương tự xảy ra bao nhiêu lần, win rate và lợi suất sau 5/10/20 phiên. Dòng khối ngoại cộng vào điểm. Ngữ cảnh phiên **trạng thái thật từ sàn** (ATO/liên tục/ATC/nghỉ lễ/halt — gồm cả lịch nghỉ lễ, không đoán theo giờ). **Ngữ cảnh intraday**: mở gap, hướng đi trong phiên, pace khối lượng so với nhịp thường ngày, cờ gap-up-bị-bán-ngược. **Sức mạnh tương đối so với VNINDEX** (diff5/20/60 căn đúng ngày giao dịch chung, cảnh báo chuyển pha). **Thanh khoản theo tỷ đồng** với cờ kẹt vị thế. Trạng thái thị trường (`market-scan`): regime VNINDEX. Quét danh mục (`portfolio-scan`): cờ tập trung, margin, T+2. Toán size vị thế (`size`): ngân sách rủi ro → số cổ tối đa tròn lô 100 |
+| **Tài khoản** | Danh mục (giá vốn, lãi/lỗ, số bán được ngay sau T+2), số dư tiền, sức mua/bán, lịch sử lệnh, khớp trong ngày. **Khoản vay margin** (`loans`): dư nợ, lãi suất, cảnh báo sắp đáo hạn/quá hạn — lãi phạt và nguy cơ force sell |
+| **Giao dịch** | Mua/bán: thị giá (MTL), giới hạn (LO), ATO, ATC — xem trước → duyệt → mới đặt. Sửa lệnh (hủy-thay của DNSE), hủy lệnh. Chống gửi trùng, kiểm khớp sau đặt. Kiểm ngay từ xem trước: biên trần/sàn, bước giá theo sàn (HOSE 10/50/100đ, HNX/UPCOM 100đ, chứng quyền 10đ phẳng), UPCOM chỉ LO, lô lẻ chỉ LO, kiểm sức mua/bán chính xác bằng ppse của DNSE (qmaxBuy/qmaxSell — đã trừ lệnh treo và cổ chờ về T+2). Xem trước kèm ước giá trị lệnh, biên trần/sàn/tham chiếu (`limits`), cảnh báo phiên (ATO/ATC cấm sửa hủy, nghỉ trưa lệnh chờ) |
 | **An toàn** | Mọi lệnh phải có xem trước và duyệt. OTP trading token 8 giờ của DNSE (email/smart OTP). Key API không bao giờ lưu thô trên server |
 
 ## Vì sao có lớp decision-support
@@ -62,9 +62,9 @@ Bạn  ⇄  AI agent (Muse / Grok Bot)
 
 ## TTCK Việt Nam — những điều agent và relay đã biết sẵn
 
-- **Lô chẵn 100** cổ phần (lô lẻ không bị cấm nhưng DNSE kiểm cuối).
+- **Lô chẵn 100** cổ phần — lô lẻ (không chẵn 100) chỉ khớp bằng lệnh LO trong phiên liên tục, relay chặn market/ATO/ATC lô lẻ ngay từ xem trước.
 - **Biên trần/sàn**: HOSE ±7%, HNX ±10%, UPCOM ±15% quanh giá tham chiếu — relay chặn trước lệnh giới hạn ngoài biên.
-- **Phiên**: ATO 9:00–9:15 (HOSE), liên tục 9:15–11:30 & 13:00–14:30, ATC 14:30–14:45. Lệnh thị giá chỉ trong phiên liên tục.
+- **Phiên**: ATO 9:00–9:15 (HOSE), liên tục 9:15–11:30 & 13:00–14:30, ATC 14:30–14:45. Lệnh thị giá chỉ trong phiên liên tục. Trạng thái phiên lấy **thật từ sàn** qua DNSE (biết nghỉ lễ, halt, đóng bảng sớm) — chỉ khi mất kết nối mới ước lượng theo giờ.
 - **T+2**: cổ phiếu mua về tài khoản sau 2 ngày giao dịch — `sellableQty` trong danh mục là số bán được ngay.
 - Giá trong API là **đồng nguyên** (25.500đ = `25500`, không phải nghìn đồng như nhiều nguồn khác).
 - Sửa lệnh DNSE là **hủy-thay**: tiếp nhận sửa thì mã lệnh trong kết quả là mã MỚI.

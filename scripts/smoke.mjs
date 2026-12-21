@@ -40,6 +40,8 @@ const checks = [
   ['GET', `/api/stocks/${CODE}`],
   ['GET', `/api/analyze/stocks/${CODE}`],
   ['GET', '/api/analyze/market'],
+  ['GET', '/api/balance'],
+  ['GET', '/api/loans'],
   ['GET', '/api/otp'],
 ];
 
@@ -49,7 +51,16 @@ for (const [method, path] of checks) {
     console.log(`     user: ${r.json.name}, accounts: ${(r.json.accounts ?? []).length}, features.analyze: ${r.json.features?.analyze}`);
   }
   if (path.includes('/analyze/stocks') && r.status === 200) {
-    console.log(`     score: ${r.json.score} (${r.json.label}), bars: ${r.json.barCount}, riskFlags: ${r.json.riskFlags.length}`);
+    const intra = r.json.intraday ? `intraday ${r.json.intraday.date}` : 'không intraday';
+    const rel = r.json.relativeToIndex ? r.json.relativeToIndex.verdict : 'không RS';
+    const liq = r.json.liquidity?.avgDailyValue20Billion;
+    console.log(`     score: ${r.json.score} (${r.json.label}), bars: ${r.json.barCount}, riskFlags: ${r.json.riskFlags.length}, ${intra}, RS: ${rel}, thanh khoản: ${liq ?? '?'} tỷ/phiên, phiên: ${r.json.session?.phase}`);
+  }
+  if (path === '/api/balance' && r.status === 200) {
+    console.log(`     holdings: ${(r.json.holdings ?? []).length} mã, evaluation: ${r.json.totals?.evaluation ?? '?'}`);
+  }
+  if (path === '/api/loans' && r.status === 200) {
+    console.log(`     khoản vay: ${(r.json.loans ?? []).length}, warnings: ${(r.json.warnings ?? []).length}, dư nợ: ${r.json.totalRemainPrincipal ?? 0}`);
   }
   if (path === '/api/analyze/market' && r.status === 200) {
     console.log(`     regime: ${r.json.regime} — ${r.json.regimeDetail}`);
