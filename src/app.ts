@@ -16,7 +16,7 @@ import {
 } from './auth.ts';
 import { parseOrderFilter, type OrderLog } from './audit.ts';
 import { ensureBound, type BindDeps } from './binding.ts';
-import { analyzeMarket, analyzeStock, scanPortfolio } from './analyze/index.ts';
+import { analyzeMarket, analyzeStock, benchmarkIndexOf, scanPortfolio } from './analyze/index.ts';
 import { positionSize, SizeInputError } from './analyze/sizing.ts';
 import { tickStep } from './brokers/dnse/orders.ts';
 import { searchListing } from './brokers/dnse/listing.ts';
@@ -566,15 +566,15 @@ export function createApp(deps: Deps) {
       attempt(() => opOf(c, 'analyze', 'stockInvestors')(ctx(c), code, {}, '') as Promise<{ investors?: Array<{ netQty: number | null }> }>),
       // Nến phút 15' phiên gần nhất — ngữ cảnh intraday: gap, pace khối lượng
       attempt(() => chartOp(ctx(c), code, { period: 'minute', unit: 15, count: 34, date: null })),
-      // Chuỗi VNINDEX ngày — sức mạnh tương đối + beta
-      attempt(() => opOf(c, 'analyze', 'indexChart')(ctx(c), 'VNINDEX', ANALYSIS_QUERY)),
+      // Chuỗi chỉ số chuẩn THEO SÀN của mã — mã HNX so HNXINDEX chứ không phải VNINDEX
+      attempt(() => opOf(c, 'analyze', 'indexChart')(ctx(c), benchmarkIndexOf(searchListing(code)?.exchange), ANALYSIS_QUERY)),
       liveSessionOf(c),
       // Sổ giá hiện tại — cung-cầu tức thời trong phiên
       attempt(() => opOf(c, 'analyze', 'orderbook')(ctx(c), code)),
     ]);
     const foreign = inv?.investors?.[0] ?? null;
     const minuteRows = mapMinute(minuteChart);
-    const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart, depth: book });
+    const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart, depth: book, benchmarkIndex: benchmarkIndexOf(searchListing(code)?.exchange) });
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });
@@ -603,21 +603,30 @@ export function createApp(deps: Deps) {
     requirePermission(c.get('user'), 'balance');
     const balance = stockNames.learnFrom(await balanceOp(ctx(c)));
     const live = (await liveSessionOf(c)) ?? {};
-    // VNINDEX ngày một lần cho cả danh mục — sức mạnh tương đối của từng mã (best-effort)
-    let indexChart = null;
-    try {
-      indexChart = await opOf(c, 'analyze', 'indexChart')(ctx(c), 'VNINDEX', ANALYSIS_QUERY);
-    } catch (err) {
-      if (!(err instanceof BrokerError)) throw err;
-    }
+    // Chỉ số chuẩn THEO SÀN của từng mã: danh mục thường một hai sàn nên fetch song song
+    // tối đa 3 chỉ số (VNINDEX/HNXINDEX/UPCOM) thay vì một lần nhưng sai chuẩn cho mã HNX/UPCOM.
+    const needed = [...new Set(balance.holdings.slice(0, 10).map((h) => benchmarkIndexOf(searchListing(h.code)?.exchange)))];
+    const indexCharts = new Map<string, unknown>();
+    await Promise.all(needed.map(async (idx) => {
+      try {
+        indexCharts.set(idx, await opOf(c, 'analyze', 'indexChart')(ctx(c), idx, ANALYSIS_QUERY));
+      } catch (err) {
+        if (!(err instanceof BrokerError)) throw err;
+      }
+    }));
     // Phân tích từng mã trong danh mục (tối đa 10) — song song: mỗi mã một chart, độc lập nhau.
     // Tuần tự trước đây khiến danh mục 10 mã chờ 10 round-trip nối tiếp.
     const chartOp = brokerOfOps(c);
     const scores = new Map<string, import('./analyze/index.ts').StockAnalysis | null>();
     await Promise.all(balance.holdings.slice(0, 10).map(async (h) => {
       try {
+        const benchmark = benchmarkIndexOf(searchListing(h.code)?.exchange);
         const chart = await chartOp(ctx(c), h.code, ANALYSIS_QUERY);
-        scores.set(h.code, analyzeStock(h.code, chart, null, null, { live, indexChart }));
+        scores.set(h.code, analyzeStock(h.code, chart, null, null, {
+          live,
+          indexChart: (indexCharts.get(benchmark) ?? null) as import('./brokers/results.ts').IndexChartResult | null,
+          benchmarkIndex: benchmark,
+        }));
       } catch {
         scores.set(h.code, null);
       }

@@ -142,6 +142,8 @@ export interface StockAnalysis {
   depth: DepthAnalysis | null;
   /** Sức mạnh tương đối so với VNINDEX — null khi không có chuỗi chỉ số để so */
   relativeToIndex: RelativeStrength | null;
+  /** chỉ số chuẩn mà relativeToIndex so với — theo sàn của mã (HNX→HNXINDEX, UPCOM→UPCOM, còn lại VNINDEX) */
+  benchmarkIndex: string;
   /** Thanh khoản: giá trị khớp trung bình 20 phiên, TỶ ĐỒNG — thước đo thoát vị thế của TTCK VN */
   liquidity: { avgDailyValue20Billion: number | null };
   /** Số nến đã dùng — agent biết độ tin cậy của phân tích */
@@ -153,6 +155,14 @@ export interface StockAnalysis {
  * Tổng hợp phân tích một mã từ chart ngày (đủ dài) + giá hiện tại (trần/sàn/tham chiếu).
  * Trả null nếu chuỗi nến quá ngắn (<20) — agent phải nói với user là không đủ dữ liệu.
  */
+/** Chỉ số chuẩn theo sàn của mã: mã HNX so với HNXINDEX, UPCOM so với UPCOM — đúng vi mô thị trường nhà.
+ * VNINDEX chỉ là mặc định cho HOSE/mã không rõ sàn. */
+export function benchmarkIndexOf(exchange: string | null | undefined): 'VNINDEX' | 'HNXINDEX' | 'UPCOM' {
+  if (exchange === 'HNX') return 'HNXINDEX';
+  if (exchange === 'UPCOM') return 'UPCOM';
+  return 'VNINDEX';
+}
+
 export interface AnalyzeStockOptions {
   now?: Date;
   live?: LiveSessionInput;
@@ -162,6 +172,8 @@ export interface AnalyzeStockOptions {
   indexChart?: IndexChartResult | null;
   /** Sổ giá hiện tại (10 mức dư mua/dư bán) — có thì kèm diễn giải cung-cầu tức thời */
   depth?: DepthInput | null;
+  /** Mã chỉ số chuẩn đã dùng cho indexChart — echo vào output để agent biết so với cái gì (mặc định VNINDEX) */
+  benchmarkIndex?: string;
 }
 
 export function analyzeStock(
@@ -255,6 +267,7 @@ export function analyzeStock(
         datedBarsOf(opts.indexChart).map((d) => ({ date: d.date, close: d.bar.close })),
       )
       : null,
+    benchmarkIndex: opts.benchmarkIndex ?? 'VNINDEX',
     liquidity: { avgDailyValue20Billion },
     barCount: result.bars.length,
     disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',

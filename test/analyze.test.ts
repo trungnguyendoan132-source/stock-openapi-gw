@@ -584,3 +584,33 @@ test('analyze/market: VN30 chậm hơn → dòng tiền lan small/midcap; không
   assert.equal(body2.bluechip, null);
   assert.equal(body2.regime, 'uptrend', 'thiếu VN30 không ảnh hưởng regime');
 });
+
+test('benchmark theo sàn: mã HNX so với HNXINDEX, UPCOM với UPCOM — không phải VNINDEX', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  const closes = Array.from({ length: 150 }, (_, i) => 20 + i * 0.1);
+  const seenSymbols: string[] = [];
+  fake.stub('/price/ADC/secdef', { body: vnSecdef(30) });
+  fake.stub('/price/ADC/quotes/latest', { body: [] });
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    const sym = url.searchParams.get('symbol') ?? '';
+    if (url.searchParams.get('resolution') === '1D') seenSymbols.push(sym);
+    if (sym === 'ADC') return { body: udf(closes) };
+    return { body: udf(closes.map((c) => c * 50)) };
+  });
+  const r = await get('/api/analyze/stocks/ADC');
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.benchmarkIndex, 'HNXINDEX', 'ADC là mã HNX → chuẩn HNXINDEX');
+  assert.ok(seenSymbols.includes('HNXINDEX'), `đã fetch nến HNXINDEX (thấy: ${seenSymbols})`);
+  assert.ok(!seenSymbols.includes('VNINDEX'), 'không fetch VNINDEX cho mã HNX');
+});
+
+test('benchmark mặc định VNINDEX cho mã HOSE', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, (_, i) => 20 + i * 0.1));
+  const r = await get('/api/analyze/stocks/HPG');
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.benchmarkIndex, 'VNINDEX', 'HPG là HOSE → chuẩn VNINDEX');
+});
