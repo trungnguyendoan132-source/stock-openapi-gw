@@ -319,6 +319,12 @@ export interface OrderRow {
   time: string | null;
   /** Lệnh gốc của sửa/hủy (cancel-replace của DNSE) */
   originalOrderNo: string | null;
+  /** Các trường diễn giải lệnh mở — chỉ có ở /api/orders/open */
+  marketPrice?: number | null;
+  distancePct?: number | null;
+  fillPct?: number | null;
+  openMinutes?: number | null;
+  note?: string;
 }
 
 /** GET /api/orders/open, GET /api/orders/filled */

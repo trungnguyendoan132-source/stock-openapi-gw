@@ -18,6 +18,7 @@ import { parseOrderFilter, type OrderLog } from './audit.ts';
 import { ensureBound, type BindDeps } from './binding.ts';
 import { analyzeMarket, analyzeStock, benchmarkIndexOf, barsOf, scanPortfolio } from './analyze/index.ts';
 import { sessionContext } from './analyze/session.ts';
+import { interpretOpenOrder } from './analyze/openorders.ts';
 import { atr } from './analyze/indicators.ts';
 import { parseScanCodes, pooled, scanRowOf, SCAN_CAP, SCAN_CONCURRENCY, type ScanRow } from './analyze/scan.ts';
 import { positionSize, SizeInputError } from './analyze/sizing.ts';
@@ -862,8 +863,32 @@ export function createApp(deps: Deps) {
 
   api.get('/orders/open', async (c) => {
     const op = opOf(c, 'orders', 'openOrders');
+    const infoOp = opOf(c, 'analyze', 'stockInfo'); // giá hiện tại cho diễn giải — feature analyze của DNSE luôn có
     requireAnyPermission(c.get('user'), ORDER_VIEW);
-    return c.json(await op(ctx(c)));
+    const result = await op(ctx(c));
+    // Lệnh mở thô không nói gì về khả năng khớp — bổ sung khoảng cách giá thị trường, tiến độ khớp, tuổi lệnh.
+    // Best-effort: giá không lấy được thì thiếu trường giá chứ không 5xx. Tối đa 10 mã khác nhau, song song.
+    const codes = [...new Set(result.orders.map((o) => o.code))].slice(0, 10);
+    const prices = new Map<string, number | null>();
+    await Promise.all(codes.map(async (code) => {
+      try {
+        prices.set(code, (await infoOp(ctx(c), code)).price ?? null);
+      } catch {
+        prices.set(code, null);
+      }
+    }));
+    const d = new Date(now() + 7 * 3600_000);
+    const nowMinutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+    for (const row of result.orders) {
+      if (!prices.has(row.code)) continue;
+      const enrich = interpretOpenOrder(row, prices.get(row.code) ?? null, nowMinutes);
+      row.marketPrice = enrich.marketPrice;
+      row.distancePct = enrich.distancePct;
+      row.fillPct = enrich.fillPct;
+      row.openMinutes = enrich.openMinutes;
+      row.note = enrich.note;
+    }
+    return c.json(result);
   });
 
   // Không có ngày hoặc ngày hôm nay thì khớp hôm nay, ngày quá khứ thì khớp từng lệnh của ngày đó

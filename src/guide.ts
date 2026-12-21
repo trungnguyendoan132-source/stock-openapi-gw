@@ -376,7 +376,7 @@ GET  /api/loans                   → {"loans": [...], "totalRemainPrincipal", "
 GET  /api/rights                  → {"events": [...], "pendingCount", "warnings", "note"} — sự kiện quyền: quyền mua chưa đăng ký là rủi ro mất tiền
 GET  /api/cash                    → số dư tiền, sức mua
 GET  /api/history?from=&to=       → lịch sử lệnh
-GET  /api/orders/open             → {"orders": [...]}
+GET  /api/orders/open             → {"orders": [...]} — mỗi lệnh kèm diễn giải: marketPrice (giá thị trường hiện tại), distancePct (% còn cách giá đặt theo hướng chưa khớp — dương là chưa tới giá, âm là thị trường đã vượt qua giá đặt), fillPct (% đã khớp), openMinutes (phút đã chờ), note (tiếng Việt gộp tình hình). Dùng để quyết định giữ/sửa/hủy: distancePct xa + chờ lâu thì cân nhắc sửa giá hoặc hủy trước khi hết phiên (lệnh ngày tự hết hạn cuối phiên)
 GET  /api/orders/filled[?date=]   → khớp
 GET  /api/orders/available?code=&side=buy|sell&price=   → sức mua/bán
 GET  /api/orders/{mã lệnh}?code=  → trạng thái một lệnh
