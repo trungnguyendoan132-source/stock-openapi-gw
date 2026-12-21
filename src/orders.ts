@@ -220,6 +220,15 @@ export async function placeOrder<C>(
     // Ước giá trị lệnh trước phí: lệnh giá thì qty × price; lệnh không giá thì qty × tham chiếu (giá khớp thật lệch)
     const basePrice = order.price ?? limits?.reference ?? null;
     const estimatedValue = basePrice !== null ? order.qty * basePrice : null;
+    // Thuế bán 0.1% trên giá trị khớp là CỐ ĐỊNH theo luật (thuế TNCN chuyển nhượng chứng khoán) — con số chính xác,
+    // không phải ước đoán. Phí môi giới thì theo gói tài khoản nên chỉ ghi chú, không bịa số.
+    const costs = estimatedValue !== null ? {
+      sellTax: side === 'sell' ? Math.round(estimatedValue * 0.001) : 0,
+      netBeforeFees: side === 'sell' ? estimatedValue - Math.round(estimatedValue * 0.001) : estimatedValue,
+      note: side === 'sell'
+        ? 'netBeforeFees là tiền thực nhận sau thuế 0.1% (cố định theo luật) nhưng chưa trừ phí môi giới theo gói tài khoản (thường 0.1-0.25%)'
+        : 'chưa gồm phí môi giới theo gói tài khoản (thường 0.1-0.25%) — lệnh mua không chịu thuế',
+    } : null;
     return {
       status: 200 as const,
       body: {
@@ -228,6 +237,7 @@ export async function placeOrder<C>(
         typeName: ORDER_TYPE_INFO[order.type].name,
         message: previewMessage(port),
         ...(estimatedValue !== null ? { estimatedValue } : {}),
+        ...(costs !== null ? { costs } : {}),
         ...(limits ? { limits } : {}),
         ...(auction ? { auction } : {}),
         sessionNote,

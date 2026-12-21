@@ -363,6 +363,20 @@ test('lệnh mua/bán không confirm là preview, không gì tới DNSE', async 
   assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0);
 });
 
+test('xem trước lệnh bán: costs mang thuế 0.1% cố định theo luật và tiền thực nhận trước phí', async () => {
+  const { post, otp } = setup();
+  await otp();
+  // Bán 100 cp HPG giá LO 25.500đ (fixture ppse cho bán tối đa 100) → gross 2.550.000, thuế 2.550, net 2.547.450
+  const r = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 25500 });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body: any = await r.json();
+  assert.equal(body.preview, true);
+  assert.equal(body.estimatedValue, 2550000);
+  assert.equal(body.costs.sellTax, 2550, 'thuế = 0.1% gross — cố định theo luật, không phải ước đoán');
+  assert.equal(body.costs.netBeforeFees, 2550000 - 2550);
+  assert.match(body.costs.note, /thuế 0\.1%/);
+});
+
 test('lô lẻ với LO vẫn đi (39 cp — đúng quy định sàn), qty < 1 bị 400', async () => {
   const { post, otp, fake } = setup();
   await otp();
