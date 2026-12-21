@@ -233,4 +233,72 @@ test('balance tổng hợp positions + balances đúng shape', async () => {
   assert.equal(body.totals.evaluation, 2_500_000);
 });
 
+// ── Khối ngoại đa ngày (?days=N) ─────────────────────
+
+test('investors?days=5: gom nhiều phiên, streak bán ròng liên tiếp thành cảnh báo nền', async () => {
+  const { get, fake } = setup();
+  // mọi ngày đều bán ròng → streak dài; stub một body bán ròng cho mọi call theo ngày
+  fake.stub('/price/HPG/foreign-trading', {
+    body: { data: [{ buyQuantity: 200000, sellQuantity: 500000, buyValue: 1, sellValue: 1 }] },
+  });
+  const r = await get('/api/stocks/HPG/investors?days=5');
+  assert.equal(r.status, 200);
+  const body: any = await r.json();
+  assert.ok(Array.isArray(body.daily), 'có mảng daily');
+  assert.ok(body.daily.length >= 2, `nhiều phiên: ${body.daily.length}`);
+  assert.ok(body.trend, 'có trend');
+  assert.equal(body.trend.streakSide, 'bán ròng');
+  assert.ok(body.trend.streakSessions >= 3, `streak ${body.trend.streakSessions}`);
+  const note = body.trend.notes.find((n: string) => n.includes('BÁN RÒNG'));
+  assert.ok(note, 'cảnh báo bán ròng nền');
+  // shape cũ vẫn nguyên: investors[0] là phiên hiện tại
+  assert.equal(body.investors[0].investor, 'foreign');
+  assert.ok(body.investors[0].netQty < 0);
+});
+
+test('investors không days: shape cũ — không có daily/trend', async () => {
+  const { get, fake } = setup();
+  fake.stub('/price/HPG/foreign-trading', {
+    body: { data: [{ buyQuantity: 500000, sellQuantity: 300000, buyValue: 1, sellValue: 1 }] },
+  });
+  const r = await get('/api/stocks/HPG/investors');
+  assert.equal(r.status, 200);
+  const body: any = await r.json();
+  assert.equal(body.daily, undefined);
+  assert.equal(body.trend, undefined);
+  assert.equal(body.investors[0].netQty, 200000);
+});
+
+test('investors?days=5: ngày rỗng (cuối tuần/lễ) bị loại khỏi chuỗi', async () => {
+  const { get, fake } = setup();
+  // chỉ một số ngày có data — mô phỏng bằng cách trả rỗng xen kẽ theo tham số from
+  fake.stub('/price/HPG/foreign-trading', (call: any) => {
+    const url = new URL(call.url);
+    const from = Number(url.searchParams.get('from'));
+    // xen kẽ: ngày có from chia hết cho 2 ngày thì rỗng
+    const dayIndex = Math.floor(from / 86400);
+    if (dayIndex % 2 === 0) return { body: { data: [] } };
+    return { body: { data: [{ buyQuantity: 400000, sellQuantity: 100000, buyValue: 1, sellValue: 1 }] } };
+  });
+  const r = await get('/api/stocks/HPG/investors?days=5');
+  assert.equal(r.status, 200);
+  const body: any = await r.json();
+  assert.ok(body.daily.length < 9, `ngày rỗng bị loại: còn ${body.daily.length}`);
+  for (const d of body.daily) {
+    assert.ok(d.buyQty !== null, 'ngày trong chuỗi phải có dữ liệu thật');
+  }
+});
+
+test('investors?days=1 giống mặc định — không quét ngày quá khứ', async () => {
+  const { get, fake } = setup();
+  fake.stub('/price/HPG/foreign-trading', {
+    body: { data: [{ buyQuantity: 500000, sellQuantity: 300000, buyValue: 1, sellValue: 1 }] },
+  });
+  const r = await get('/api/stocks/HPG/investors?days=1');
+  assert.equal(r.status, 200);
+  const body: any = await r.json();
+  assert.equal(body.daily, undefined);
+  assert.equal(fake.apiCalls('/price/HPG/foreign-trading').length, 1, 'chỉ 1 call cho phiên hiện tại');
+});
+
 void FAKE_API_SECRET;

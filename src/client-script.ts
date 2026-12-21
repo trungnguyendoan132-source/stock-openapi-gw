@@ -26,7 +26,7 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py profile HPG                 thông tin niêm yết (sàn, trạng thái, số lượng niêm yết…)
   python3 stock_openapi_gw.py index VNINDEX               chỉ số hiện tại (VNINDEX, VN30, HNXINDEX, HNX30, UPCOM)
   python3 stock_openapi_gw.py index VNINDEX day [--count 60]   chart chỉ số (day, week, minute [đơn vị])
-  python3 stock_openapi_gw.py investors HPG [--count 20]  giao dịch khối ngoại theo mã (mua/bán ròng)
+  python3 stock_openapi_gw.py investors HPG [--days 5]    giao dịch khối ngoại theo mã — days>1 kèm trend bán/mua ròng liên tiếp
   python3 stock_openapi_gw.py analyze HPG                   phân tích kỹ thuật định lượng một mã (điểm tín hiệu, cờ rủi ro)
   python3 stock_openapi_gw.py market-scan                   trạng thái thị trường theo VNINDEX (regime, độ rộng)
   python3 stock_openapi_gw.py portfolio-scan                quét rủi ro danh mục (tập trung, margin, T+2)
@@ -230,9 +230,9 @@ def index_chart(code, period, unit=None, count=None, date=None):
     return _call("GET", "/index/" + _q(code) + "/chart" + _query([("period", period), ("unit", unit), ("count", count), ("date", date)]))
 
 
-def investors(code, count=None):
-    """Giao dịch khối ngoại theo mã: mua/bán ròng của nhà đầu tư nước ngoài"""
-    return _call("GET", "/stocks/" + _q(code) + "/investors" + _query([("count", count)]))
+def investors(code, days=None):
+    """Giao dịch khối ngoại theo mã: mua/bán ròng phiên hiện tại; days=2..10 kèm chuỗi nhiều phiên + trend"""
+    return _call("GET", "/stocks/" + _q(code) + "/investors" + _query([("days", days)]))
 
 
 def analyze_stock(code):
@@ -393,7 +393,8 @@ _OPTIONS = {
     "--confirm": ("buy", "sell", "cancel", "modify"),
     "--type": ("buy", "sell"),
     "--wait": ("buy", "sell"),
-    "--count": ("chart", "index", "investors"),
+    "--count": ("chart", "index"),
+    "--days": ("investors",),
     "--date": ("chart", "index", "fills"),
     "--from": ("history",),
     "--to": ("history",),

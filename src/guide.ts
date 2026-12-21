@@ -174,7 +174,7 @@ python3 stock_openapi_gw.py search hoa phat             tìm mã theo tên một
 python3 stock_openapi_gw.py profile HPG                 thông tin niêm yết (sàn HOSE/HNX/UPCOM, trạng thái…)
 python3 stock_openapi_gw.py index VNINDEX               chỉ số: VNINDEX, VN30, HNXINDEX, HNX30, UPCOM
 python3 stock_openapi_gw.py index VNINDEX day           chart chỉ số
-python3 stock_openapi_gw.py investors HPG [--count 20]  giao dịch khối ngoại (mua/bán ròng nhà đầu tư nước ngoài)
+python3 stock_openapi_gw.py investors HPG [--days 5]    giao dịch khối ngoại (mua/bán ròng NĐT nước ngoài; days 2–10 kèm chuỗi phiên + trend)
 
 ### Phân tích decision-support (quyền info — xác định, chỉ đọc, không phải khuyến nghị)
 python3 stock_openapi_gw.py analyze HPG                   phân tích một mã: score -100..+100, label, thành phần điểm, cờ rủi ro
@@ -344,7 +344,7 @@ GET  /api/stocks/{mã}             → giá hiện tại: price/change/changeRat
 GET  /api/stocks/{mã}/chart?period=day|week|minute&unit=5&count=60&date=YYYYMMDD   → {"rows": [...]} mới nhất trước
 GET  /api/stocks/{mã}/orderbook   → {"asks": [{"price","qty"}...], "bids": [...]}
 GET  /api/stocks/{mã}/profile     → thông tin niêm yết
-GET  /api/stocks/{mã}/investors   → giao dịch khối ngoại
+GET  /api/stocks/{mã}/investors   → giao dịch khối ngoại phiên hiện tại; thêm ?days=2..10 cho chuỗi nhiều phiên + trend (streak bán/mua ròng liên tiếp — tín hiệu nền, một phiên lẻ thường là nhiễu)
 GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"code", "name", "price", "changeRate", "score", "label", "components", "riskFlags", "dataNotes", "indicators", "limits", "levels", "patterns", "weeklyTrend", "history", "session", "intraday", "relativeToIndex", "liquidity", "barCount", "disclaimer"} — 422 khi thiếu nến
 GET  /api/analyze/market           → trạng thái VNINDEX: {"index", "name", "value", "changeRate", "regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session", "intraday", "barCount", "disclaimer"} — intraday là gap/pace khối lượng TOÀN THỊ TRƯỜNG phiên hiện tại
 GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "cashWeightPct", "weightedScore", "marketComparison"} — weightedScore là điểm danh mục theo tỷ trọng (tiền nằm ở mã tốt hay xấu), marketComparison đếm vị thế mạnh/yếu hơn VNINDEX

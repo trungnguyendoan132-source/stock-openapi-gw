@@ -433,24 +433,30 @@ export async function indexChart(ctx: MarketCtx, code: string, q: ChartQuery): P
 
 // ── Khối ngoại (NĐT nước ngoài) ──────────────────────────────
 
-/**
- * GET /api/stocks/{code}/investors: giao dịch khối ngoại trong ngày.
- * Spec: /price/{symbol}/foreign-trading cần from/to là unix seconds, khoảng tối đa 1 ngày.
- */
-export async function stockInvestors(ctx: MarketCtx, code: string, _q: Query, _today: string) {
-  const nowSec = Math.floor(Date.now() / 1000);
-  // Mốc 0h sáng nay giờ VN
-  const vnNow = new Date(Date.now() + 7 * 3600_000);
-  const midnightVnSec = Math.floor((Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - 7 * 3600_000) / 1000);
+/** Mốc 0h sáng của một ngày VN (YYYY-MM-DD) theo unix seconds */
+function vnMidnightSec(dateStr: string): number {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return Math.floor((Date.UTC(y, m - 1, d) - 7 * 3600_000) / 1000);
+}
+
+/** Ngày VN cách N ngày trước dateStr */
+function vnDateBefore(dateStr: string, n: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const t = Date.UTC(y, m - 1, d) - n * 86400_000;
+  const x = new Date(t);
+  return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, '0')}-${String(x.getUTCDate()).padStart(2, '0')}`;
+}
+
+/** Snapshot khối ngoại một ngày: từ 0h ngày đó tới toSec (qua hết ngày thì là full phiên) */
+async function foreignDay(ctx: MarketCtx, code: string, dateStr: string, toSec: number) {
   const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
     method: 'GET',
     path: PATHS.foreignTrading(code),
-    query: { boardId: BOARD, from: String(midnightVnSec), to: String(nowSec), limit: '500', order: 'DESC' },
+    query: { boardId: BOARD, from: String(vnMidnightSec(dateStr)), to: String(toSec), limit: '500', order: 'DESC' },
   });
   const root = asRow(r);
   const arr: unknown = Array.isArray(r) ? r : root.data ?? root.foreignTrading ?? root.items ?? [];
   const rows = Array.isArray(arr) ? arr.map(asRow) : [];
-  // Cộng dồn mua/bán trong ngày từ các bản ghi (mỗi bản ghi một nhịp cập nhật hoặc khớp)
   let buyQty = 0; let sellQty = 0; let buyAmount = 0; let sellAmount = 0; let room: number | null = null; let counted = false;
   for (const row of rows) {
     const bq = numOf(row, 'buyQuantity', 'foreignBuyQty', 'buyQty', 'buyVolume');
@@ -467,17 +473,88 @@ export async function stockInvestors(ctx: MarketCtx, code: string, _q: Query, _t
     }
   }
   return {
+    date: dateStr.replace(/-/g, ''),
+    buyQty: counted ? buyQty : null,
+    sellQty: counted ? sellQty : null,
+    buyAmount: counted ? buyAmount : null,
+    sellAmount: counted ? sellAmount : null,
+    netQty: counted ? buyQty - sellQty : null,
+    room,
+  };
+}
+
+/**
+ * GET /api/stocks/{code}/investors: giao dịch khối ngoại.
+ * Spec: /price/{symbol}/foreign-trading cần from/to là unix seconds, khoảng tối đa 1 ngày/call.
+ * Mặc định phiên hiện tại (shape cũ). ?days=N (2–10): song song N ngày gần nhất (bỏ cuối tuần,
+ * ngày không giao dịch trả rỗng và bị loại) kèm trend — bán/mua ròng liên tiếp là tín hiệu nền
+ * quan trọng TTCK VN, còn một phiên lẻ thường là nhiễu.
+ */
+export async function stockInvestors(ctx: MarketCtx, code: string, q: Query, _today: string) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const todayVnStr = vnToday();
+  const day = await foreignDay(ctx, code, todayVnStr, nowSec);
+  const base = {
     code,
     investors: [{
       investor: 'foreign',
-      buyQty: counted ? buyQty : null,
-      sellQty: counted ? sellQty : null,
-      buyAmount: counted ? buyAmount : null,
-      sellAmount: counted ? sellAmount : null,
-      netQty: counted ? buyQty - sellQty : null,
-      room,
+      buyQty: day.buyQty,
+      sellQty: day.sellQty,
+      buyAmount: day.buyAmount,
+      sellAmount: day.sellAmount,
+      netQty: day.netQty,
+      room: day.room,
     }],
     note: 'Khối ngoại (NĐT nước ngoài), tích lũy trong ngày. TTCK Việt Nam không công bố tự doanh/tổ chức trong nước theo phiên như Hàn Quốc.',
+  };
+
+  const daysWant = Math.min(10, Math.max(1, Number(q.days ?? '1') || 1));
+  if (daysWant <= 1) return base;
+
+  // Lùi đủ xa để bù cuối tuần/lễ: mỗi ngày giao dịch cần tối đa ~1.5 ngày lịch
+  const lookback = daysWant + 4;
+  const dates: string[] = [];
+  for (let i = 1; i <= lookback; i++) dates.push(vnDateBefore(todayVnStr, i));
+  const results = await Promise.all(dates.map(async (d) => {
+    // ngày quá khứ: to = cuối ngày hôm đó (trọn phiên)
+    try {
+      return await foreignDay(ctx, code, d, vnMidnightSec(d) + 86400 - 1);
+    } catch {
+      return null; // một ngày lỗi không làm hỏng cả chuỗi
+    }
+  }));
+  // Chỉ giữ ngày có dữ liệu thật (bỏ cuối tuần/lễ rỗng), đủ N phiên gần nhất
+  const daily = results
+    .filter((r): r is NonNullable<typeof r> => r !== null && r.buyQty !== null)
+    .slice(0, daysWant);
+  const nets = daily.map((d) => d.netQty ?? 0);
+  // Chuỗi bán/mua ròng liên tiếp tính từ phiên gần nhất
+  let streak = 0;
+  let streakSide: 'mua ròng' | 'bán ròng' | null = null;
+  for (const net of nets) {
+    const side = net < 0 ? 'bán ròng' : net > 0 ? 'mua ròng' : null;
+    if (side === null) break;
+    if (streakSide === null) { streakSide = side as 'mua ròng' | 'bán ròng'; streak = 1; }
+    else if (side === streakSide) streak++;
+    else break;
+  }
+  const netTotal = nets.reduce((s, n) => s + n, 0);
+  const notes: string[] = [];
+  if (streak >= 3 && streakSide === 'bán ròng') {
+    notes.push(`khối ngoại BÁN RÒNG ${streak} phiên liên tiếp (tổng ${netTotal.toLocaleString('vi-VN')} cổ trong ${daily.length} phiên) — áp lực bán nền có hệ thống, không phải nhiễu một phiên`);
+  } else if (streak >= 3 && streakSide === 'mua ròng') {
+    notes.push(`khối ngoại MUA RÒNG ${streak} phiên liên tiếp (tổng +${netTotal.toLocaleString('vi-VN')} cổ trong ${daily.length} phiên) — dòng tiền ngoại tích lũy có hệ thống`);
+  }
+  return {
+    ...base,
+    daily,
+    trend: {
+      sessions: daily.length,
+      netQtyTotal: netTotal,
+      streakSide: streak >= 2 ? streakSide : null,
+      streakSessions: streak >= 2 ? streak : 0,
+      notes,
+    },
   };
 }
 
