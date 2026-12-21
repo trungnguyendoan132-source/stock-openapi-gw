@@ -14,6 +14,9 @@ import { OrderLog } from '../src/audit.ts';
 import { createApp } from '../src/app.ts';
 import { interpretOpenOrder, minutesOfDay } from '../src/analyze/openorders.ts';
 import { bearer, currentConsent, dnseOnly, FAKE_API_KEY, FakeDnse, fakeDnseDeps, seedOrderPipeline, vnOrderRow, FAKE_ACCOUNT } from './helpers.ts';
+import { amendabilityOf } from '../src/analyze/openorders.ts';
+import { resetLiveSessionCache } from '../src/brokers/dnse/market.ts';
+import { vnToday } from '../src/brokers/dnse/market.ts';
 
 const ORDERS = `/accounts/${FAKE_ACCOUNT}/orders`;
 
@@ -139,4 +142,64 @@ test('orders/filled KHÔNG enrich — diễn giải chỉ cho lệnh đang chờ
   const body: any = await (await get('/api/orders/filled')).json();
   assert.equal(body.orders[0].note, undefined);
   assert.equal(body.orders[0].distancePct, undefined);
+});
+
+// ── Cờ sửa/hủy ngay lúc này ─────────────────────────
+
+test('amendabilityOf: lệnh kết thúc không sửa/hủy được dù phiên nào', () => {
+  const r = amendabilityOf('filled', null, 'HOSE');
+  assert.equal(r.canAmend, false);
+  assert.equal(r.canCancel, false);
+  assert.match(r.reason!, /kết thúc/);
+});
+
+test('amendabilityOf: ATC chặn HOSE và HNX; ATO chỉ chặn HOSE; UPCOM miễn cả hai', () => {
+  assert.equal(amendabilityOf('open', 'ATC', 'HOSE').canAmend, false);
+  assert.equal(amendabilityOf('open', 'ATC', 'HNX').canAmend, false);
+  assert.equal(amendabilityOf('open', 'ATO', 'HOSE').canAmend, false);
+  assert.equal(amendabilityOf('open', 'ATO', 'HNX').canAmend, true, 'HNX không có phiên ATO');
+  assert.equal(amendabilityOf('open', 'ATC', 'UPCOM').canAmend, true, 'UPCOM khớp liên tục cả ngày');
+  assert.equal(amendabilityOf('open', 'ATO', 'UPCOM').canAmend, true);
+  assert.equal(amendabilityOf('open', null, 'HOSE').canAmend, true, 'không có live session thì không chặn — mirror logic cancelOrAmend');
+  const blocked = amendabilityOf('open', 'ATC', 'HOSE');
+  assert.match(blocked.reason!, /phiên khớp định kỳ ATC/);
+});
+
+function stubSession(fake: FakeDnse, sessionId: string) {
+  fake.stub('/market/trading-session', {
+    body: { tradingSessions: [{ marketId: 'STO', boardId: 'G1', tradingSessionId: sessionId, time: 'x' }] },
+  });
+  fake.stub('/market/working-dates', { body: { workingDates: [vnToday()] } });
+}
+
+test('orders/open trong phiên ATC: lệnh HOSE canAmend=false kèm lý do, lệnh UPCOM vẫn true', async () => {
+  resetLiveSessionCache();
+  const { get, fake } = setup();
+  stubSession(fake, '30');
+  fake.stub(ORDERS, {
+    body: {
+      orders: [
+        vnOrderRow('111', 'HPG', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 }),
+        vnOrderRow('222', 'A32', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 }),
+      ],
+    },
+  });
+  const body: any = await (await get('/api/orders/open')).json();
+  const hose = body.orders.find((o: any) => o.orderNo === '111');
+  assert.equal(hose.canAmend, false, 'HOSE chặn trong ATC');
+  assert.equal(hose.canCancel, false);
+  assert.match(hose.amendNote, /ATC/);
+  const upcom = body.orders.find((o: any) => o.orderNo === '222');
+  assert.equal(upcom.canAmend, true, 'A32 là mã UPCOM — khớp liên tục cả ngày: ' + JSON.stringify(upcom));
+  assert.equal(upcom.amendNote, null);
+});
+
+test('orders/open phiên liên tục: canAmend=true, amendNote null', async () => {
+  resetLiveSessionCache();
+  const { get, fake } = setup();
+  stubSession(fake, '20');
+  fake.stub(ORDERS, { body: { orders: [vnOrderRow('111', 'HPG', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 })] } });
+  const body: any = await (await get('/api/orders/open')).json();
+  assert.equal(body.orders[0].canAmend, true);
+  assert.equal(body.orders[0].amendNote, null);
 });

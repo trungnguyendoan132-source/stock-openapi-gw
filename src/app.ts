@@ -18,12 +18,13 @@ import { parseOrderFilter, type OrderLog } from './audit.ts';
 import { ensureBound, type BindDeps } from './binding.ts';
 import { analyzeMarket, analyzeStock, benchmarkIndexOf, barsOf, scanPortfolio } from './analyze/index.ts';
 import { sessionContext } from './analyze/session.ts';
-import { interpretOpenOrder } from './analyze/openorders.ts';
+import { interpretOpenOrder, amendabilityOf } from './analyze/openorders.ts';
 import { atr } from './analyze/indicators.ts';
 import { parseScanCodes, pooled, scanRowOf, SCAN_CAP, SCAN_CONCURRENCY, type ScanRow } from './analyze/scan.ts';
 import { positionSize, SizeInputError } from './analyze/sizing.ts';
 import { tickStep } from './brokers/dnse/orders.ts';
 import { searchListing } from './brokers/dnse/listing.ts';
+import { statusWord } from './brokers/dnse/account.ts';
 import { parseIndexCode } from './brokers/dnse/market.ts';
 import type { Feature } from './brokers/features.ts';
 import type { Ops } from './brokers/ops.ts';
@@ -864,6 +865,7 @@ export function createApp(deps: Deps) {
   api.get('/orders/open', async (c) => {
     const op = opOf(c, 'orders', 'openOrders');
     const infoOp = opOf(c, 'analyze', 'stockInfo'); // giá hiện tại cho diễn giải — feature analyze của DNSE luôn có
+    const liveOp = opOf(c, 'analyze', 'liveSession');
     requireAnyPermission(c.get('user'), ORDER_VIEW);
     const result = await op(ctx(c));
     // Lệnh mở thô không nói gì về khả năng khớp — bổ sung khoảng cách giá thị trường, tiến độ khớp, tuổi lệnh.
@@ -879,7 +881,21 @@ export function createApp(deps: Deps) {
     }));
     const d = new Date(now() + 7 * 3600_000);
     const nowMinutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+    // Cờ sửa/hủy ngay lúc này — phiên khớp định kỳ của HOSE/HNX chặn mọi thao tác.
+    // Mirror logic chặn trong cancelOrAmend: chỉ khi sàn xác nhận qua trading-session live.
+    let auctionPhase: 'ATO' | 'ATC' | null = null;
+    try {
+      const live = await liveOp(ctx(c));
+      auctionPhase = live?.sessionId === '10' ? 'ATO' : live?.sessionId === '30' ? 'ATC' : null;
+    } catch {
+      auctionPhase = null;
+    }
     for (const row of result.orders) {
+      const listed = searchListing(row.code);
+      const amend = amendabilityOf(statusWord(row.status), auctionPhase, listed?.exchange ?? null);
+      row.canAmend = amend.canAmend;
+      row.canCancel = amend.canCancel;
+      row.amendNote = amend.reason;
       if (!prices.has(row.code)) continue;
       const enrich = interpretOpenOrder(row, prices.get(row.code) ?? null, nowMinutes);
       row.marketPrice = enrich.marketPrice;

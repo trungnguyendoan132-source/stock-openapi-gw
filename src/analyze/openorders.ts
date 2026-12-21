@@ -97,3 +97,32 @@ export function interpretOpenOrder(row: OpenOrderLike, marketPrice: number | nul
     note: parts.join('; ') || 'lệnh đang chờ khớp',
   };
 }
+
+/**
+ * Lệnh mở có sửa/hủy được NGAY LÚC NÀY không — agent hiện phải thử gửi rồi mới
+ * biết sàn từ chối. Hai chặn thật: lệnh đã kết thúc, và phiên khớp định kỳ
+ * (ATO/ATC) của sàn HOSE/HNX (UPCOM khớp liên tục cả ngày nên miễn).
+ * Mirror đúng logic chặn trong cancelOrAmend — chỉ chặn khi sàn XÁC NHẬN qua
+ * trading-session live, không đoán theo đồng hồ.
+ */
+export function amendabilityOf(
+  statusWord: string | null,
+  phase: 'ATO' | 'ATC' | null,
+  exchange: string | null,
+): { canAmend: boolean; canCancel: boolean; reason: string | null } {
+  if (statusWord === 'filled' || statusWord === 'canceled' || statusWord === 'rejected') {
+    return { canAmend: false, canCancel: false, reason: 'lệnh đã kết thúc nên không sửa/hủy được nữa' };
+  }
+  const auctionFree = exchange === 'UPCOM';
+  if (!auctionFree && phase !== null) {
+    const applies = phase === 'ATC' || (phase === 'ATO' && exchange !== 'HNX');
+    if (applies) {
+      return {
+        canAmend: false,
+        canCancel: false,
+        reason: `đang trong phiên khớp định kỳ ${phase} — sàn từ chối mọi hủy/sửa trong khung này, chờ hết phiên ${phase} rồi thao tác lại`,
+      };
+    }
+  }
+  return { canAmend: true, canCancel: true, reason: null };
+}

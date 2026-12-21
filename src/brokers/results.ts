@@ -325,6 +325,10 @@ export interface OrderRow {
   fillPct?: number | null;
   openMinutes?: number | null;
   note?: string;
+  /** Sửa/hủy được ngay lúc này không — false trong phiên khớp định kỳ HOSE/HNX, kèm lý do ở amendNote */
+  canAmend?: boolean;
+  canCancel?: boolean;
+  amendNote?: string | null;
 }
 
 /** GET /api/orders/open, GET /api/orders/filled */
