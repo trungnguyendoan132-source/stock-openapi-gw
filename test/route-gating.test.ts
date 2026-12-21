@@ -55,6 +55,7 @@ const TABLE: Row[] = [
   { method: 'GET', route: '/api/analyze/portfolio', feature: 'analyze', validates: 'balance', requests: [{ path: '/api/analyze/portfolio', op: 'balance' }] },
   { method: 'GET', route: '/api/analyze/scan', feature: 'analyze', validates: 'info; codes không rỗng, tối đa 30 mã', requests: [{ path: '/api/analyze/scan?codes=HPG,VNM', op: 'stockChart' }] },
   { method: 'GET', route: '/api/analyze/size', feature: 'analyze', validates: 'info; entry/stop/risk số dương', requests: [{ path: '/api/analyze/size?entry=25500&stop=24000&risk=10000000', op: 'stockChart' }] },
+  { method: 'GET', route: '/api/session', feature: 'analyze', validates: 'info', requests: [{ path: '/api/session', op: 'liveSession' }] },
   { method: 'GET', route: '/api/index/:code/chart', feature: 'index-chart', validates: 'info; mã chỉ số; period/unit theo bảng index-chart', requests: [{ path: '/api/index/VNINDEX/chart?period=day', op: 'indexChart' }] },
   { method: 'GET', route: '/api/balance', feature: 'balance', validates: 'balance', requests: [{ path: '/api/balance', op: 'balance' }] },
   { method: 'GET', route: '/api/loans', feature: 'balance', validates: 'balance', requests: [{ path: '/api/loans', op: 'loans' }] },

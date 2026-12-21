@@ -17,6 +17,7 @@ import {
 import { parseOrderFilter, type OrderLog } from './audit.ts';
 import { ensureBound, type BindDeps } from './binding.ts';
 import { analyzeMarket, analyzeStock, benchmarkIndexOf, barsOf, scanPortfolio } from './analyze/index.ts';
+import { sessionContext } from './analyze/session.ts';
 import { atr } from './analyze/indicators.ts';
 import { parseScanCodes, pooled, scanRowOf, SCAN_CAP, SCAN_CONCURRENCY, type ScanRow } from './analyze/scan.ts';
 import { positionSize, SizeInputError } from './analyze/sizing.ts';
@@ -502,6 +503,38 @@ export function createApp(deps: Deps) {
       return null;
     }
   };
+
+  /**
+   * GET /api/session — trạng thái phiên hiện tại: tên phiên, giờ VN, các thao tác được/không được.
+   * Agent gọi trước khi lên kế hoạch giao dịch: phiên định kỳ không hủy/sửa/đặt MP được.
+   * Kết hợp trạng thái live từ sàn (trading-session + lịch nghỉ lễ) với logic theo giờ.
+   */
+  api.get('/session', async (c) => {
+    const sessionOp = opOf(c, 'analyze', 'liveSession');
+    requirePermission(c.get('user'), 'info');
+    let live: { sessionId: string | null; isWorkingDay: boolean | null } | null = null;
+    try {
+      live = await sessionOp(ctx(c));
+    } catch {
+      live = null; // lỗi mạng thì rơi về logic theo giờ — vẫn trả phiên hữu ích
+    }
+    const sc = sessionContext(new Date(), live ?? {});
+    const inAuction = sc.phase === 'ATO' || sc.phase === 'ATC';
+    return c.json({
+      phase: sc.phase,
+      vnTime: sc.vnTime,
+      vnWeekday: sc.vnWeekday,
+      isMatchingHours: sc.isMatchingHours,
+      isContinuous: sc.isContinuous,
+      note: sc.note,
+      // Chỉ rõ hai ràng buộc thao tác thật của sàn trong phiên định kỳ — agent cần nhất khi lên kế hoạch
+      canAmendOrders: !inAuction,
+      acceptsMarketOrders: !inAuction,
+      auctionNote: inAuction ? `đang phiên ${sc.phase}: không hủy/sửa được, lệnh MP không được chấp nhận — chờ hết phiên hoặc dùng LO/${sc.phase}` : null,
+      live,
+      source: live === null ? 'đồng hồ server (sàn không trả lời)' : 'trạng thái live của sàn + giờ VN',
+    });
+  });
 
   /**
    * GET /api/analyze/size?entry=&stop=&risk=&target=&code= — toán quản trị rủi ro thuần túy.

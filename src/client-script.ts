@@ -241,6 +241,11 @@ def analyze_stock(code):
     return _call("GET", "/analyze/stocks/" + _q(code))
 
 
+def session():
+    """GET /api/session: trạng thái phiên hiện tại — tên phiên, giờ VN, thao tác được/không được."""
+    return api("GET", "/api/session")
+
+
 def market_scan(index=None):
     """Trạng thái thị trường: regime, độ rộng, cấu trúc blue-chip; index mặc định VNINDEX, chọn HNXINDEX/UPCOM cho sàn nhà"""
     return _call("GET", "/analyze/market" + _query([("index", index)]))
@@ -480,6 +485,8 @@ def _run(cmd, rest, opts):
         return portfolio_scan()
     if cmd == "scan" and rest:
         return scan_codes(rest)
+    if cmd == "session" and not rest:
+        return session()
     if cmd == "size" and len(rest) == 3:
         entry, stop, risk = _ints(rest, "size 25500 24000 10000000")
         target = opts.get("--target")

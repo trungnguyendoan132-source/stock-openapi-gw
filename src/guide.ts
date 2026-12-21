@@ -14,7 +14,7 @@ export const FEATURE_COMMANDS: Record<Feature, readonly string[]> = {
   search: ['search'], stock: ['stock'], chart: ['chart'], orderbook: ['orderbook'], profile: ['profile'],
   index: ['index VNINDEX'], 'index-chart': ['index VNINDEX day'],
   investors: ['investors'],
-  analyze: ['analyze', 'market-scan', 'portfolio-scan', 'scan', 'size'],
+  analyze: ['analyze', 'market-scan', 'portfolio-scan', 'scan', 'size', 'session'],
   balance: ['balance', 'loans', 'rights'], cash: ['cash'], history: ['history'],
   orders: ['orders', 'fills', 'order-status'], available: ['available'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
   otp: ['otp-status', 'otp-email', 'otp-verify', 'otp-smart'],
@@ -180,6 +180,7 @@ python3 stock_openapi_gw.py investors HPG [--days 5]    giao dịch khối ngo�
 python3 stock_openapi_gw.py analyze HPG                   phân tích một mã: score -100..+100, label, thành phần điểm, cờ rủi ro
 python3 stock_openapi_gw.py market-scan                   trạng thái thị trường: regime VNINDEX (uptrend/downtrend/sideways), độ rộng
 python3 stock_openapi_gw.py portfolio-scan                quét danh mục của user: cờ tập trung/margin/T+2, score từng vị thế (quyền balance)
+python3 stock_openapi_gw.py session                           trạng thái phiên hiện tại: tên phiên (ATO/liên tục/ATC/nghỉ...), giờ VN, canAmendOrders/acceptsMarketOrders — đọc trước khi lên kế hoạch giao dịch (quyền info)
 python3 stock_openapi_gw.py scan HPG HSG NKG                quét compact nhiều mã xếp theo score — sàng lọc nhanh trước khi analyze sâu; tối đa 30 mã/lần (quyền info)
 python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG] [--stop-atr 2]
                                                           toán size vị thế: entry, stop, ngân sách rủi ro (đồng) -> số cổ tối đa tròn xuống lô 100
@@ -365,6 +366,7 @@ GET  /api/analyze/stocks/{mã}      → phân tích kỹ thuật: {"code", "name
 GET  /api/analyze/market[?index=HNXINDEX|UPCOM]  → trạng thái chỉ số (mặc định VNINDEX): {"index", "name", "value", "changeRate", "regime", "regimeDetail", "breadth", "indicators", "riskFlags", "session", "intraday", "bluechip", "barCount", "disclaimer"} — intraday là gap/pace khối lượng TOÀN THỊ TRƯỜNG phiên hiện tại; bluechip là cấu trúc dòng tiền theo vốn hóa (VN30/VNINDEX cho HOSE, HNX30/HNXINDEX cho HNX, UPCOM không có): diff20 = biên độ blue-chip trừ chỉ số chung 20 phiên, dương ≥1.5 là blue-chip dẫn dắt (sóng lành mạnh), âm ≤-1.5 là tiền lan small/midcap (pha đầu cơ, dễ đảo chiều)
 GET  /api/analyze/portfolio        → quét danh mục (quyền balance): {"positions": [{"code","weightPct","score","flags"}], "portfolioFlags", "totals", "cashWeightPct", "weightedScore", "marketComparison", "positionsWithoutData", "disclaimer"} — weightedScore là điểm danh mục theo tỷ trọng (tiền nằm ở mã tốt hay xấu), marketComparison đếm vị thế mạnh/yếu hơn VNINDEX; portfolioFlags còn tích hợp sẵn cảnh báo quyền mua chưa đăng ký ([quyền]) và dư nợ margin thật/đáo hạn ([margin]) từ loans+rights — rà soát danh mục là thấy ngay rủi ro mất tiền, không cần gọi riêng
 GET  /api/analyze/scan?codes=HPG,HSG  → quét compact nhiều mã (quyền info): {"count", "rows": [{"code","exchange","price","changeRate","score","label","rsi14","atr14Pct","liquidityTy","offSeriesHigh","relDiff20","benchmarkIndex","flags"}], "errors", "note"} — rows xếp theo score giảm dần, tối đa 30 mã; scan chỉ sàng lọc, quyết định cần analyze sâu từng mã
+GET  /api/session                    → trạng thái phiên hiện tại (quyền info): {"phase", "vnTime", "vnWeekday", "isMatchingHours", "isContinuous", "note", "canAmendOrders", "acceptsMarketOrders", "auctionNote", "live", "source"} — canAmendOrders/acceptsMarketOrders=false trong phiên định kỳ ATO/ATC; live là trạng thái thô từ sàn (null khi sàn không trả lời, source nói rõ nguồn)
 GET  /api/analyze/size?entry=&stop=&risk=&target=&code=  → toán size vị thế: {"entry", "stop", "riskBudget", "riskPerShare", "riskPctOfEntry", "rawShares", "shares", "capital", "actualRisk", "target", "rewardRiskRatio", "notes", "disclaimer"} — chế độ stop nhập tay là thuần toán không gọi DNSE; chế độ stopAtr=2&code=HPG thì stop tự động từ ATR14 của mã (gọi chart, response thêm atr14, stopSource)
 GET  /api/index/{VNINDEX|VN30|HNXINDEX|HNX30|UPCOM}[/chart?...]
 GET  /api/balance                 → {"holdings": [...], "totals": {...}}
