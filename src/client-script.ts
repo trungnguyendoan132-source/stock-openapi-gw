@@ -36,6 +36,7 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py balance                     danh mục đầu tư
   python3 stock_openapi_gw.py cash                        số dư tiền và sức mua
   python3 stock_openapi_gw.py loans                       khoản vay margin + cảnh báo đáo hạn
+  python3 stock_openapi_gw.py rights                      sự kiện quyền: cổ tức, thưởng, quyền mua + cảnh báo
   python3 stock_openapi_gw.py history [--from 20261101] [--to 20261211]
                                                           lịch sử lệnh (mọi trạng thái, mặc định 30 ngày gần nhất)
   python3 stock_openapi_gw.py available HPG buy 25000     sức mua/bán cho mã ở mức giá (buy hoặc sell, giá đồng)
@@ -274,6 +275,11 @@ def loans():
     return _call("GET", "/loans")
 
 
+def rights():
+    """Su kien quyen: co tuc tien/co phieu, co phieu thuong, quyen mua + canh bao."""
+    return _call("GET", "/rights")
+
+
 def history(start=None, end=None):
     """Lịch sử lệnh theo khoảng ngày YYYYMMDD (mọi trạng thái). Mặc định 30 ngày gần nhất"""
     return _call("GET", "/history" + _query([("from", start), ("to", end)]))
@@ -471,6 +477,8 @@ def _run(cmd, rest, opts):
         return cash()
     if cmd == "loans" and not rest:
         return loans()
+    if cmd == "rights" and not rest:
+        return rights()
     if cmd == "history" and len(rest) <= 1:
         return history(opts.get("--from") or (rest[0] if rest else None), opts.get("--to"))
     if cmd == "available" and len(rest) == 3:

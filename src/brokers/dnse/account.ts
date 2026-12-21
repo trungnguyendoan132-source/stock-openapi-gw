@@ -10,7 +10,7 @@
 
 import type { AvailableQuery } from '../../input.ts';
 import type {
-  AvailableResult, BalanceResult, FillRow, FillsOnResult, Holding, OrderListResult, OrderRow, OrderStatusResult, OrderStatusWord, LoanRow, LoansResult } from '../results.ts';
+  AvailableResult, BalanceResult, FillRow, FillsOnResult, Holding, OrderListResult, OrderRow, OrderStatusResult, OrderStatusWord, LoanRow, LoansResult, CorporateActionEvent, CorporateActionsResult } from '../results.ts';
 import type { DnseClient } from './client.ts';
 import { DnseError, unreadable } from './errors.ts';
 import type { DnseCreds } from './index.ts';
@@ -393,5 +393,90 @@ export async function loans(ctx: Ctx): Promise<LoansResult> {
     note: out.length === 0
       ? 'không có khoản vay margin nào — tài khoản đang dùng tiền mặt thuần'
       : `${out.length} khoản vay margin — lãi suất danh nghĩa tính theo năm, đáo hạn không trả sẽ chuyển lãi phạt quá hạn và có thể bị force sell`,
+  };
+}
+
+const CA_TYPE_LABELS: Record<string, string> = {
+  cashDividend: 'cổ tức tiền mặt',
+  stockDividend: 'cổ tức cổ phiếu',
+  stockBonus: 'cổ phiếu thưởng',
+  rightsOffering: 'quyền mua phát hành thêm',
+};
+
+/**
+ * GET /api/rights: sự kiện quyền của tiểu khoản — cổ tức tiền/cổ phiếu, cổ phiếu thưởng, quyền mua.
+ * Giá trị cốt lõi: (1) quyền mua phát hành thêm pending mà CHƯA đăng ký hết là rủi ro mất tiền thật —
+ * quyền không thực hiện sẽ hết giá trị sau hạn; (2) cổ phiếu thưởng/cổ tức chờ về giải thích chênh lệch
+ * số lượng trong positions (số chờ về không bán được); (3) tiền cổ tức sắp về là tiền mặt tương lai.
+ */
+export async function corporateActions(ctx: Ctx): Promise<CorporateActionsResult> {
+  const acc = await accountNo(ctx);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET', path: `/accounts/${acc}/corporate-action-history`, query: { pageSize: '100' },
+  });
+  // data của endpoint này là OBJECT phân loại theo 4 loại quyền, không phải mảng như các endpoint khác
+  const root = asRow(r);
+  const data = asRow(root.data);
+  const events: CorporateActionEvent[] = [];
+  for (const [type, typeLabel] of Object.entries(CA_TYPE_LABELS)) {
+    const list = data[type];
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const row = asRow(raw);
+      events.push({
+        type,
+        typeLabel,
+        symbol: str(row.symbol)?.toUpperCase() ?? null,
+        status: str(row.caStatus) ?? str(row.status) ?? null,
+        recordDate: str(row.recordDate) ?? null,
+        processDate: str(row.processDate) ?? null,
+        holdingQuantity: numOf(row, 'holdingQuantity', 'holding_quantity'),
+        dividendPerShare: numOf(row, 'dividendValue', 'dividend_value'),
+        grossAmount: numOf(row, 'grossAmount', 'gross_amount'),
+        taxAmount: numOf(row, 'taxAmount', 'tax_amount'),
+        netAmount: numOf(row, 'netAmount', 'net_amount'),
+        ratio: str(row.ratio) ?? null,
+        receivedQuantity: numOf(row, 'receivedQuantity', 'received_quantity'),
+        rightPrice: numOf(row, 'rightPrice', 'right_price'),
+        rightsQuantity: numOf(row, 'rightsQuantity', 'rights_quantity'),
+        registeredQuantity: numOf(row, 'registeredQuantity', 'registered_quantity'),
+      });
+    }
+  }
+  // pending trước, rồi theo ngày phân phối gần nhất
+  events.sort((a, b) => {
+    const pa = a.status === 'pending' ? 0 : 1;
+    const pb = b.status === 'pending' ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    return (a.processDate ?? '9999').localeCompare(b.processDate ?? '9999');
+  });
+  const warnings: string[] = [];
+  const money = (v: number) => `${Math.round(v).toLocaleString('vi-VN')}đ`;
+  for (const e of events) {
+    if (e.status !== 'pending') continue;
+    const tag = e.symbol ?? 'không rõ mã';
+    if (e.type === 'rightsOffering') {
+      const unregistered = e.rightsQuantity !== null && e.registeredQuantity !== null
+        ? e.rightsQuantity - e.registeredQuantity : null;
+      if (unregistered === null || unregistered > 0) {
+        const cost = e.rightPrice !== null && e.rightsQuantity !== null ? ` — giá mua ${money(e.rightPrice)}/cổ` : '';
+        warnings.push(`QUYỀN MUA chưa thực hiện: ${tag} tỷ lệ ${e.ratio ?? '?'}${cost}${unregistered !== null ? ` — còn ${unregistered} quyền chưa đăng ký` : ''}. Quyền mua không đăng ký hoặc bán lại trước hạn sẽ MẤT GIÁ TRỊ — phải quyết định thực hiện hay bán quyền, tuyệt đối không bỏ quên.`);
+      }
+    } else if (e.type === 'cashDividend') {
+      const amt = e.netAmount !== null ? money(e.netAmount) : 'số tiền chưa rõ';
+      warnings.push(`cổ tức tiền chờ về: ${tag} thực nhận ${amt} dự kiến ngày ${e.processDate ?? 'chưa rõ'} — tiền mặt tương lai, không cần hành động`);
+    } else {
+      const qty = e.receivedQuantity !== null ? `${e.receivedQuantity} cổ` : 'số lượng chưa rõ';
+      warnings.push(`${e.typeLabel} chờ về: ${tag} ${qty} (tỷ lệ ${e.ratio ?? '?'}) dự kiến ${e.processDate ?? 'chưa rõ'} — giải thích phần số lượng chờ về trong positions, chờ về xong mới bán được`);
+    }
+  }
+  const pendingCount = events.filter((e) => e.status === 'pending').length;
+  return {
+    events,
+    pendingCount,
+    warnings,
+    note: events.length === 0
+      ? 'không có sự kiện quyền nào trong lịch sử tiểu khoản'
+      : `${events.length} sự kiện quyền (${pendingCount} đang pending) — tiền/cổ trong sự kiện quyền tính đồng nguyên, khác giá chứng khoán vốn tính nghìn đồng`,
   };
 }

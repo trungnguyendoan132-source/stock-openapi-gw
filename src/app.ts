@@ -632,6 +632,12 @@ export function createApp(deps: Deps) {
     return c.json(stockNames.learnFrom(await op(ctx(c))));
   });
 
+  api.get('/rights', async (c) => {
+    const op = opOf(c, 'balance', 'corporateActions');
+    requirePermission(c.get('user'), 'balance');
+    return c.json(stockNames.learnFrom(await op(ctx(c))));
+  });
+
   api.get('/cash', async (c) => {
     const op = opOf(c, 'cash', 'cash');
     requirePermission(c.get('user'), 'balance');

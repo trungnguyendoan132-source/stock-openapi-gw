@@ -57,6 +57,7 @@ const TABLE: Row[] = [
   { method: 'GET', route: '/api/index/:code/chart', feature: 'index-chart', validates: 'info; mã chỉ số; period/unit theo bảng index-chart', requests: [{ path: '/api/index/VNINDEX/chart?period=day', op: 'indexChart' }] },
   { method: 'GET', route: '/api/balance', feature: 'balance', validates: 'balance', requests: [{ path: '/api/balance', op: 'balance' }] },
   { method: 'GET', route: '/api/loans', feature: 'balance', validates: 'balance', requests: [{ path: '/api/loans', op: 'loans' }] },
+  { method: 'GET', route: '/api/rights', feature: 'balance', validates: 'balance', requests: [{ path: '/api/rights', op: 'corporateActions' }] },
   { method: 'GET', route: '/api/cash', feature: 'cash', validates: 'balance', requests: [{ path: '/api/cash', op: 'cash' }] },
   { method: 'GET', route: '/api/history', feature: 'history', validates: 'balance', requests: [{ path: '/api/history', op: 'orderHistory' }] },
   { method: 'GET', route: '/api/orders/open', feature: 'orders', validates: 'balance, buy hoặc sell', requests: [{ path: '/api/orders/open', op: 'openOrders' }] },

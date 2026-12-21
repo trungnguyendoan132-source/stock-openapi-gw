@@ -213,6 +213,46 @@ export interface LoansResult {
   note: string;
 }
 
+/** Một sự kiện quyền — chuẩn hóa chung cho 4 loại của DNSE. Tiền trong sự kiện quyền là ĐỒNG NGUYÊN
+ * (spec tự nhất quán: 600 cổ × 500đ/cổ = 300.000đ gross) — khác với giá chứng khoán vốn tính nghìn đồng. */
+export interface CorporateActionEvent {
+  /** cashDividend | stockDividend | stockBonus | rightsOffering */
+  type: string;
+  /** Nhãn tiếng Việt của loại sự kiện */
+  typeLabel: string;
+  symbol: string | null;
+  /** pending | completed | canceled */
+  status: string | null;
+  /** Ngày đăng ký cuối cùng YYYY-MM-DD */
+  recordDate: string | null;
+  /** Ngày thanh toán/phân phối dự kiến YYYY-MM-DD */
+  processDate: string | null;
+  /** Số lượng nắm giữ tại ngày chốt quyền */
+  holdingQuantity: number | null;
+  /** Cổ tức tiền: đồng/cổ phiếu, tổng trước thuế, thuế, thực nhận */
+  dividendPerShare: number | null;
+  grossAmount: number | null;
+  taxAmount: number | null;
+  netAmount: number | null;
+  /** Cổ tức/thưởng cổ phiếu & quyền mua: tỷ lệ dạng "5/3" (có 5 được nhận/mua 3), số cổ nhận được */
+  ratio: string | null;
+  receivedQuantity: number | null;
+  /** Quyền mua phát hành thêm: giá mua (đồng), số quyền được phân bổ, số đã đăng ký */
+  rightPrice: number | null;
+  rightsQuantity: number | null;
+  registeredQuantity: number | null;
+}
+
+/** GET /api/rights: sự kiện quyền của tiểu khoản kèm cảnh báo hành động */
+export interface CorporateActionsResult {
+  events: CorporateActionEvent[];
+  /** Sự kiện đang pending — cái agent phải đọc kỹ vì có thể cần HÀNH ĐỘNG */
+  pendingCount: number;
+  /** Cảnh báo nghiệp vụ: quyền mua chưa đăng ký (bỏ quên = mất giá trị), cổ phiếu/tiền chờ về */
+  warnings: string[];
+  note: string;
+}
+
 /** GET /api/balance */
 export interface BalanceResult {
   totals: BalanceTotals;

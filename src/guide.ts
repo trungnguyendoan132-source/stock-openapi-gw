@@ -15,7 +15,7 @@ export const FEATURE_COMMANDS: Record<Feature, readonly string[]> = {
   index: ['index VNINDEX'], 'index-chart': ['index VNINDEX day'],
   investors: ['investors'],
   analyze: ['analyze', 'market-scan', 'portfolio-scan', 'size'],
-  balance: ['balance', 'loans'], cash: ['cash'], history: ['history'],
+  balance: ['balance', 'loans', 'rights'], cash: ['cash'], history: ['history'],
   orders: ['orders', 'fills', 'order-status'], available: ['available'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
   otp: ['otp-status', 'otp-email', 'otp-verify', 'otp-smart'],
 };
@@ -215,6 +215,7 @@ UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. L
 - Cổ phiếu mua về tài khoản sau T+2 (hai ngày giao dịch) — bán được khi cổ phiếu về. Tiền bán về sau T+2.
   sellableQty trong balance là số bán được ngay; cổ phiếu chờ về chưa bán được.
   loans trả warnings khi khoản vay sắp đáo hạn (≤7 ngày) hoặc QUÁ HẠN — quá hạn chịu lãi phạt cao và có thể bị force sell, phải nhắc user xử lý ngay. User dùng margin mà hỏi "có nên giữ tiếp không" thì luôn đọc loans trước đã.
+  rights trả sự kiện quyền của tiểu khoản (cổ tức tiền/cổ phiếu, cổ phiếu thưởng, quyền mua phát hành thêm). QUAN TRỌNG NHẤT: quyền mua pending mà chưa đăng ký hết — quyền không thực hiện hoặc bán lại trước hạn sẽ MẤT GIÁ TRỊ, đây là rủi ro mất tiền thật mà user rất hay bỏ quên; bắt buộc nhắc user quyết định. Cổ phiếu thưởng/cổ tức cổ phiếu pending giải thích phần "chờ về" trong positions — số đó chưa bán được. Tiền trong sự kiện quyền tính ĐỒNG NGUYÊN (khác giá chứng khoán vốn nghìn đồng).
 
 ### Tài khoản (quyền balance)
 python3 stock_openapi_gw.py balance                     danh mục: mã, số lượng, bán được (sellableQty), giá vốn, lãi/lỗ
