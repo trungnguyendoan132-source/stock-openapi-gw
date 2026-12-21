@@ -282,6 +282,9 @@ export async function placeOrder<C>(
         ...(costs !== null ? { costs } : {}),
         ...(powerUse !== null ? { powerUse } : {}),
         ...(liquidityImpact !== null ? { liquidityImpact } : {}),
+        // Trạng thái khác thường của mã trên sàn (đình chỉ/hạn chế/cảnh cáo) — money-safety phải nổi bật,
+        // không chìm trong limits; cũng nằm sẵn trong limits.restrictions cho ai đọc sâu
+        ...(limits?.restrictions?.length ? { tradingRestrictions: limits.restrictions } : {}),
         ...(limits ? { limits } : {}),
         ...(auction ? { auction } : {}),
         sessionNote,

@@ -76,9 +76,34 @@ export interface Secdef {
   floor: number | null;
   reference: number | null;
   marketId: string | null;
+  /** securityStatus của sàn — NO_HALT là bình thường, còn lại là các dạng đình/tạm ngưng */
   status: string | null;
+  /** Ba mã trạng thái nghiệp vụ của mã trên sàn — NRM là bình thường (hành chính/phương thức/chế tài) */
+  adminStatus: string | null;
+  methodStatus: string | null;
+  sanctionStatus: string | null;
   listingDate: string | null;
   raw: Record<string, unknown>;
+}
+
+/**
+ * Diễn giải trạng thái giao dịch thành cảnh báo tiếng Việt — mảng rỗng là bình thường.
+ * NRM/NO_HALT là trạng thái chuẩn; MỌI giá trị khác đều là dấu hiệu mã đang bị hạn chế/đình chỉ/cảnh cáo.
+ * Không bịa mapping chi tiết vì DNSE không công bố từ điển mã — trả mã nguyên văn cho agent tra cứu.
+ */
+export function tradingRestrictions(sec: { status: string | null; adminStatus: string | null; methodStatus: string | null; sanctionStatus: string | null }, code: string): string[] {
+  const notes: string[] = [];
+  if (sec.status !== null && sec.status !== 'NO_HALT') {
+    notes.push(`${code} có securityStatus=${sec.status} (khác NO_HALT) — mã có thể đang bị đình chỉ/tạm ngưng giao dịch: lệnh đặt vào sẽ không khớp hoặc bị sàn từ chối, tiền kẹt chờ. Kiểm tra thông tin trên sàn trước khi giao dịch`);
+  }
+  const abnormal: string[] = [];
+  if (sec.adminStatus !== null && sec.adminStatus !== 'NRM') abnormal.push(`adminStatus=${sec.adminStatus}`);
+  if (sec.methodStatus !== null && sec.methodStatus !== 'NRM') abnormal.push(`methodStatus=${sec.methodStatus}`);
+  if (sec.sanctionStatus !== null && sec.sanctionStatus !== 'NRM') abnormal.push(`sanctionStatus=${sec.sanctionStatus}`);
+  if (abnormal.length > 0) {
+    notes.push(`${code} có trạng thái khác thường trên sàn (${abnormal.join(', ')}) — thường nghĩa là mã đang bị cảnh cáo, hạn chế giao dịch ký quỹ (không margin được), giới hạn phương thức khớp hoặc chế tài khác. Kiểm tra thông báo của sàn trước khi quyết định — mua phải mã bị hạn chế là rủi ro thanh khoản thật`);
+  }
+  return notes;
 }
 
 export async function secdef(ctx: MarketCtx, symbol: string): Promise<Secdef> {
@@ -94,6 +119,9 @@ export async function secdef(ctx: MarketCtx, symbol: string): Promise<Secdef> {
     reference: vndOf(row, 'basicPrice', 'referencePrice', 'reference'),
     marketId: str(row.marketId),
     status: str(row.securityStatus),
+    adminStatus: str(row.symbolAdminStatusCode),
+    methodStatus: str(row.symbolTradingMethodStatusCode),
+    sanctionStatus: str(row.symbolTradingSanctionStatusCode),
     listingDate: str(row.listingDate),
     raw: row,
   };
@@ -160,6 +188,7 @@ export async function stockInfo(ctx: MarketCtx, code: string): Promise<StockInfo
     sales: null,
     operatingProfit: null,
     netIncome: null,
+    tradingRestrictions: tradingRestrictions(sec, code),
   };
 }
 

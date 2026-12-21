@@ -16,7 +16,7 @@ import type { PreparedOrder } from '../../orders.ts';
 import { loanPackages, orderStatus, pickCashPackage, sideOf, type LoanPackage } from './account.ts';
 import { searchListing } from './listing.ts';
 import { DnseError } from './errors.ts';
-import { asRow, liveSession, numOf, stockChart, str, type MarketCtx as Ctx, vnd } from './market.ts';
+import { asRow, liveSession, numOf, stockChart, str, tradingRestrictions, type MarketCtx as Ctx, vnd } from './market.ts';
 
 const MARKET = 'STOCK';
 
@@ -45,7 +45,7 @@ const ended = (s: { status: string; remainingQty: number | null }) =>
   s.status === 'filled' || s.status === 'rejected' || s.status === 'canceled' || (s.status === 'partial' && s.remainingQty === 0);
 
 /** Biên giá trong ngày của mã (secdef, đơn vị đồng). Lỗi secdef thì bỏ qua kiểm tra — DNSE vẫn kiểm cuối */
-async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | null; floor: number | null; reference: number | null }> {
+async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; restrictions: string[] }> {
   try {
     const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/price/${symbol}/secdef`, query: { boardId: 'G1' } });
     const row = asRow(Array.isArray(r) ? r[0] : r);
@@ -53,9 +53,15 @@ async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | 
       ceiling: vnd(numOf(row, 'ceilingPrice', 'ceiling')),
       floor: vnd(numOf(row, 'floorPrice', 'floor')),
       reference: vnd(numOf(row, 'basicPrice', 'referencePrice', 'reference')),
+      restrictions: tradingRestrictions({
+        status: str(row.securityStatus),
+        adminStatus: str(row.symbolAdminStatusCode),
+        methodStatus: str(row.symbolTradingMethodStatusCode),
+        sanctionStatus: str(row.symbolTradingSanctionStatusCode),
+      }, symbol),
     };
   } catch {
-    return { ceiling: null, floor: null, reference: null };
+    return { ceiling: null, floor: null, reference: null, restrictions: [] };
   }
 }
 
@@ -182,7 +188,7 @@ async function ppseOf(ctx: Ctx, loanPicker: (ctx: Ctx, symbol: string) => Promis
 export async function validateDnseOrder(
   ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>,
   loanLister?: (symbol: string) => Promise<LoanPackage[] | null>,
-): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null; buyingFeeRate?: number | null; sellingFeeRate?: number | null } | null> {
+): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null; buyingFeeRate?: number | null; sellingFeeRate?: number | null; restrictions?: string[] } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
 
@@ -207,7 +213,7 @@ export async function validateDnseOrder(
       throw new InputError(`Lệnh MP không được chấp nhận trong phiên khớp định kỳ ${phase} — sàn chỉ nhận lệnh ${phase} và LO trong khung này. Đặt LO (hoặc lệnh ${phase}) thay thế, hoặc chờ phiên khớp liên tục. Không gửi lệnh.`);
     }
   }
-  let band: { ceiling: number | null; floor: number | null; reference: number | null } | null = null;
+  let band: { ceiling: number | null; floor: number | null; reference: number | null; restrictions?: string[] } | null = null;
   if (order.type === 'limit' && isPrice(order.price)) {
     band = await priceBand(ctx, order.code);
     if (band.ceiling !== null && band.floor !== null && (order.price! > band.ceiling || order.price! < band.floor)) {
@@ -267,7 +273,7 @@ export async function validateDnseOrder(
     }
   }
   return band !== null || ppBuy !== null || avgDailyValue !== null || buyingFeeRate !== null
-    ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue, buyingFeeRate, sellingFeeRate }
+    ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue, buyingFeeRate, sellingFeeRate, restrictions: band?.restrictions ?? [] }
     : null;
 }
 

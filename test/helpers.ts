@@ -116,7 +116,7 @@ export function bearer(token: string, apiKey = FAKE_API_KEY, apiSecret = FAKE_AP
 
 /** secdef đúng hình thức DNSE: giá NGHÌN đồng (server nhân 1000). ref là giá tham chiếu nghìn đồng, biên ±7% */
 export function vnSecdef(ref: number, marketId = 'STO') {
-  return [{ boardId: 'G1', marketId, ceilingPrice: Math.round(ref * 1.07 * 100) / 100, floorPrice: Math.round(ref * 0.93 * 100) / 100, basicPrice: ref, securityStatus: 'normal' }];
+  return [{ boardId: 'G1', marketId, ceilingPrice: Math.round(ref * 1.07 * 100) / 100, floorPrice: Math.round(ref * 0.93 * 100) / 100, basicPrice: ref, securityStatus: 'NO_HALT', symbolAdminStatusCode: 'NRM', symbolTradingMethodStatusCode: 'NRM', symbolTradingSanctionStatusCode: 'NRM' }];
 }
 
 /** Loan packages đúng hình thức DNSE: gói tiền mặt id 1 */

@@ -277,7 +277,7 @@ export function analyzeStock(
     score: result.signal.score,
     label: result.signal.label,
     components: result.signal.components,
-    riskFlags: [...result.signal.riskFlags, ...liquidityFlags],
+    riskFlags: [...(info?.tradingRestrictions ?? []), ...result.signal.riskFlags, ...liquidityFlags],
     dataNotes: [...result.signal.dataNotes, ...extraNotes],
     indicators: {
       sma20: round1(sma(closes, 20)),

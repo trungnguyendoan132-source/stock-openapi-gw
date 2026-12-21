@@ -39,6 +39,8 @@ export interface StockInfoResult {
   sales: number | null;
   operatingProfit: number | null;
   netIncome: number | null;
+  /** Cảnh báo trạng thái giao dịch của mã trên sàn (đình chỉ/hạn chế/cảnh cáo) — rỗng là bình thường */
+  tradingRestrictions?: string[];
 }
 
 /** Kết quả tìm mã một dòng. market là "HOSE" | "HNX" | "UPCOM" */
