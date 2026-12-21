@@ -561,3 +561,47 @@ export function resetLiveSessionCache(): void {
   sessionCache = null;
   datesCache = null;
 }
+
+// ── Giá khớp dự kiến phiên định kỳ (ATO/ATC) ─────────
+
+export interface AuctionInfo {
+  /** Giá khớp dự kiến (đồng — spec trả nghìn đồng, đã nhân 1000) — null khi chưa có */
+  expectedPrice: number | null;
+  /** Khối lượng khớp dự kiến tại mức đó (cp) */
+  expectedQty: number | null;
+  /** Thời điểm số liệu theo chuỗi của sàn — agent tự đánh giá độ tươi */
+  at: string | null;
+}
+
+/**
+ * GET /price/{symbol}/expected-price (board G1, hôm nay): giá khớp dự kiến của phiên
+ * khớp định kỳ đang/nhưng vừa diễn ra. Ngoài phiên định kỳ sàn trả chuỗi cũ hoặc rỗng —
+ * caller phải nhìn `at` để quyết còn dùng được không. Lỗi mạng thì null (best-effort).
+ */
+export async function auctionInfo(ctx: MarketCtx, symbol: string): Promise<AuctionInfo | null> {
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    // 00:00 giờ VN hôm nay tính theo unix seconds: trần ngày UTC+7
+    const vnNow = Date.now() + 7 * 3600_000;
+    const vnMidnightMs = vnNow - (vnNow % 86400_000);
+    const fromSec = Math.floor((vnMidnightMs - 7 * 3600_000) / 1000);
+    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+      method: 'GET', path: `/price/${symbol}/expected-price`,
+      query: { boardId: BOARD, from: String(fromSec), to: String(nowSec) },
+    });
+    const obj = r as Record<string, unknown> | null;
+    const list = obj && Array.isArray(obj.expectedPrices) ? (obj.expectedPrices as unknown[]) : Array.isArray(r) ? (r as unknown[]) : [];
+    if (list.length === 0) return null;
+    // Điểm mới nhất theo time trong chuỗi
+    const rows = list.map((x) => asRow(x)).filter((x) => Object.keys(x).length > 0);
+    const latest = rows[rows.length - 1];
+    const price = numOf(latest, 'expectedTradePrice', 'expectedPrice');
+    return {
+      expectedPrice: price !== null ? Math.round(price * 1000) : null,
+      expectedQty: numOf(latest, 'expectedTradeQuantity', 'expectedQty', 'expectedVolume'),
+      at: str(latest.time) ?? str(latest.tradingTime) ?? null,
+    };
+  } catch {
+    return null;
+  }
+}

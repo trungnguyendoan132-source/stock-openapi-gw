@@ -82,6 +82,11 @@ export interface Ops<C = unknown> {
    * null khi không lấy được — caller rơi về logic phiên theo giờ. Không được ném lỗi mạng.
    */
   liveSession?: (ctx: OpCtx<C>) => Promise<{ sessionId: string | null; isWorkingDay: boolean | null } | null>;
+  /**
+   * Giá khớp dự kiến phiên định kỳ ATO/ATC (tùy chọn, best-effort): chỉ gọi khi xem trước lệnh ato/atc.
+   * null khi không lấy được hoặc mã không có chuỗi dự kiến. Không được ném lỗi mạng.
+   */
+  auctionInfo?: (ctx: OpCtx<C>, code: string) => Promise<{ expectedPrice: number | null; expectedQty: number | null; at: string | null } | null>;
   /** body: body request nguyên văn. Đọc rồi chỉ trả mô tả (gửi là runPrepared của src/orders.ts) */
   amendOrder: (ctx: OpCtx<C>, action: AmendAction, body: unknown) => PreparedOrder | Promise<PreparedOrder>;
   /** Trading token còn hạn không */

@@ -207,6 +207,16 @@ export async function placeOrder<C>(
     // Kiểm tra sớm ở xem trước (nếu broker hỗ trợ): lỗi rõ ràng (sàn/bước giá/biên) là 400 ngay,
     // agent sửa trước khi hỏi user thay vì sau khi user đã duyệt
     const limits = port.ops.validateOrder ? await port.ops.validateOrder(ctx, side, order) : null;
+    // Lệnh định kỳ ato/atc: giá khớp dự kiến của phiên (best-effort) — user biết lệnh mình sắp khớp quanh giá nào
+    let auction = null;
+    if ((order.type === 'ato' || order.type === 'atc') && port.ops.auctionInfo) {
+      try {
+        const info = await port.ops.auctionInfo(ctx, order.code);
+        if (info && info.expectedPrice !== null) auction = info;
+      } catch {
+        auction = null; // best-effort: thiếu giá dự kiến không được chặn xem trước
+      }
+    }
     // Ước giá trị lệnh trước phí: lệnh giá thì qty × price; lệnh không giá thì qty × tham chiếu (giá khớp thật lệch)
     const basePrice = order.price ?? limits?.reference ?? null;
     const estimatedValue = basePrice !== null ? order.qty * basePrice : null;
@@ -219,6 +229,7 @@ export async function placeOrder<C>(
         message: previewMessage(port),
         ...(estimatedValue !== null ? { estimatedValue } : {}),
         ...(limits ? { limits } : {}),
+        ...(auction ? { auction } : {}),
         sessionNote,
         ...brokerOf(port),
       },

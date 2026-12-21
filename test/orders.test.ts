@@ -372,3 +372,42 @@ test('lô lẻ với LO vẫn đi (39 cp — đúng quy định sàn), qty < 1 b
   assert.equal((await post('/api/orders/buy', { code: 'HPG', qty: 0, type: 'market', confirm: true })).status, 400);
 });
 
+
+// ── Giá khớp dự kiến ATO/ATC trong xem trước ─────────
+
+test('xem trước lệnh ato/atc: có auction khi DNSE trả giá khớp dự kiến (nghìn đồng → đồng)', async () => {
+  const { post, fake } = setup();
+  fake.stub('/price/HPG/expected-price', {
+    body: {
+      expectedPrices: [
+        { marketId: 'STO', boardId: 'G1', symbol: 'HPG', expectedTradePrice: 25.6, expectedTradeQuantity: 52000, time: '2026-06-23 09:10:05.148' },
+      ],
+    },
+  });
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'ato' });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body = await r.json() as Record<string, unknown>;
+  const auction = body.auction as Record<string, unknown> | undefined;
+  assert.ok(auction, 'lệnh ato phải kèm auction khi có dữ liệu');
+  assert.equal(auction.expectedPrice, 25600, '25.6 nghìn → 25.600đ');
+  assert.equal(auction.expectedQty, 52000);
+  assert.equal(typeof auction.at, 'string');
+});
+
+test('xem trước lệnh limit/market: KHÔNG tra expected-price (không tham gia khớp định kỳ theo nghĩa lệnh)', async () => {
+  const { post, fake } = setup();
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 25500 });
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.auction, undefined);
+  assert.equal(fake.apiCalls('/price/HPG/expected-price').length, 0, 'không gọi endpoint expected-price cho lệnh thường');
+});
+
+test('expected-price lỗi/rỗng: xem trước ato vẫn bình thường, không có trường auction', async () => {
+  const { post, fake } = setup();
+  fake.stub('/price/HPG/expected-price', { status: 500, body: {} });
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'atc' });
+  assert.equal(r.status, 200, 'lỗi expected-price không được chặn xem trước');
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.auction, undefined);
+});
