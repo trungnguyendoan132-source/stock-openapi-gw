@@ -172,6 +172,23 @@ test('search theo mã/tên tiếng Việt từ danh mục nhúng, không gọi D
   assert.equal(byCode.items[0]?.code, 'VNM');
 });
 
+test('search không dấu vẫn ra tên có dấu — fold tiếng Việt cả hai phía', async () => {
+  const { get } = setup();
+  // "hoa phat" không dấu phải tìm ra HPG "Hòa Phát" — trước đây trượt vì ò/á không khớp o/a
+  const r1 = await get('/api/stocks/search?q=hoa%20phat');
+  const b1: any = await r1.json();
+  assert.ok(b1.items.some((s: any) => s.code === 'HPG'), `hoa phat → HPG: ${JSON.stringify(b1.items).slice(0, 200)}`);
+  // chữ đ/Đ là chữ riêng — NFD không tách được, phải map tay
+  const r2 = await get('/api/stocks/search?q=dat%20xanh');
+  const b2: any = await r2.json();
+  // DXS "…Bất động sản Đất Xanh" — chữ Đ map tay thành D mới khớp được (DXG nay là Bluemarq, không còn tên Đất Xanh)
+  assert.ok(b2.items.some((s: any) => s.code === 'DXS'), `dat xanh → DXS: ${JSON.stringify(b2.items).slice(0, 200)}`);
+  // gõ CÓ dấu vẫn hoạt động như cũ (fold hai phía cho kết quả giống nhau)
+  const r3 = await get('/api/stocks/search?q=hòa%20phát');
+  const b3: any = await r3.json();
+  assert.ok(b3.items.some((s: any) => s.code === 'HPG'));
+});
+
 // ── Chỉ số ───────────────────────────────────────────
 
 test('index VNINDEX: điểm chỉ số giữ nguyên (không nhân 1000)', async () => {

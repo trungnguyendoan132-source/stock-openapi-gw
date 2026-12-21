@@ -217,6 +217,13 @@ Biên độ trần/sàn theo sàn: HOSE ±7%, HNX ±10%, UPCOM ±15% (tham chi�
 Bước giá lệnh LO: HOSE 10đ (dưới 10.000đ), 50đ (10.000–49.950đ), 100đ (từ 50.000đ); HNX/UPCOM 100đ mọi giá — server trung gian kiểm trước khi gửi, giá lẻ bước bị 400 kèm giá hợp lệ gần nhất.
 UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. Lô lẻ (không chẵn 100 cp) chỉ khớp LO phiên liên tục. Server trung gian chặn trước cả hai trường hợp bằng 400 nêu rõ cách đặt lại.
 
+### Quy trình trả lời các câu hỏi thường gặp (dùng đúng công cụ, đúng thứ tự)
+- "Cổ phiếu X có nên mua không?": market-scan trước để biết bối cảnh thị trường (regime, độ rộng, bluechip) → analyze X và ĐỌC KỸ riskFlags + levels + volumeProfile → trình bày cả hai mặt cho user. Score cao/thấp không phải khuyến nghị — quyết định là của user.
+- "Nên mua mã nào trong nhóm này?": scan cả nhóm MỘT LẦN (scan HPG HSG NKG…) → chọn 1-3 mã đầu theo score và thanh khoản → analyze sâu từng mã đó → so sánh cho user. KHÔNG analyze từng mã của cả chục mã — chậm, phình token, và scan đã đủ để sàng lọc.
+- "Mua bao nhiêu cổ?": hỏi user chấp nhận mất bao nhiêu đồng nếu sai (ngân sách rủi ro) → size --stop-atr 2 --code X (stop tự theo biên lắc thực) hoặc stop ở hỗ trợ trong levels → trình bày shares, actualRisk, rewardRiskRatio trước khi hỏi duyệt lệnh.
+- "Danh mục tôi thế nào?": portfolio-scan MỘT LẦN là đủ — đã gồm cờ tập trung, T+2, lô lẻ, quyền mua chưa đăng ký [quyền], dư nợ margin thật [margin]. Chỉ gọi loans/rights riêng khi user hỏi chi tiết một khoản cụ thể.
+- "Thị trường hôm nay sao?": market-scan — intraday của chỉ số đã gồm gap/pace/VWAP toàn thị trường, không cần ghép tay từ chart.
+
 ### Phiên giao dịch (giờ Việt Nam, UTC+7)
 - HOSE: ATO 9:00~9:15 (khớp định kỳ mở cửa), liên tục 9:15~11:30, nghỉ trưa, liên tục 13:00~14:30, ATC 14:30~14:45 (khớp định kỳ đóng cửa).
 - HNX: liên tục 9:00~11:30 và 13:00~14:30, ATC 14:30~14:45. Không có ATO trên HNX.

@@ -322,9 +322,18 @@ export async function stockProfile(ctx: MarketCtx, code: string): Promise<StockP
 
 // ── Tìm mã ───────────────────────────────────────────────────
 
+/**
+ * Bỏ dấu tiếng Việt để so khớp: user/agent gõ không dấu là chuyện thường ngày ("hoa phat", "dat xanh")
+ * mà tên niêm yết đầy dấu. NFD tách dấu kết hợp rồi xóa; đ/Đ là chữ riêng không phân rã được — map tay.
+ */
+export function foldVN(s: string): string {
+  return s.normalize('NFD').replace(/\p{Mn}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toUpperCase();
+}
+
 /** GET /api/stocks/search: tìm trong danh mục niêm yết nhúng sẵn (offline, không cần gọi DNSE) */
 export function searchStocks(_ctx: MarketCtx, q: string): SearchStocksResult {
   const needle = q.trim().toUpperCase();
+  const needleFold = foldVN(q.trim());
   const items: ListedRow[] = [];
   if (/^[A-Z0-9]{2,10}$/.test(needle)) {
     const exact = searchListing(needle);
@@ -333,7 +342,7 @@ export function searchStocks(_ctx: MarketCtx, q: string): SearchStocksResult {
   for (const row of allListings()) {
     if (items.length >= 20) break;
     if (items.some((i) => i.code === row.code)) continue;
-    if (row.code.includes(needle) || row.name.toUpperCase().includes(needle)) items.push(row);
+    if (row.code.includes(needle) || foldVN(row.name).includes(needleFold)) items.push(row);
   }
   return {
     query: q,
