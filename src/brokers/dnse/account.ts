@@ -353,7 +353,15 @@ export async function orderStatus(ctx: Ctx, orderNo: string, _code: string): Pro
     remainingQty: numOf(row, 'leaveQuantity') ?? (orderQty !== null && filledQty !== null ? orderQty - filledQty : null),
     filledPrice: numOf(row, 'averagePrice', 'avgPrice', 'filledPrice') || null,
     price: numOf(row, 'price') || null,
+    time: hhmmssOf(str(row.createdDate) ?? str(row.createdTime) ?? str(row.time)),
   };
+}
+
+/** ISO datetime hoặc chuỗi giờ → HHMMSS; null khi không parse được */
+function hhmmssOf(v: string | null): string | null {
+  if (!v) return null;
+  const m = v.match(/T(\d{2}):(\d{2}):(\d{2})/) ?? v.match(/^(\d{2}):(\d{2}):(\d{2})/) ?? v.match(/^(\d{2})(\d{2})(\d{2})$/);
+  return m ? `${m[1]}${m[2]}${m[3]}` : null;
 }
 
 // ── Khoản vay margin ─────────────────────────────────

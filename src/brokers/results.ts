@@ -383,4 +383,6 @@ export interface OrderStatusResult {
   filledPrice: number | null;
   /** Giá đặt của lệnh (lệnh LO) — sửa lệnh chỉ đổi qty vẫn cần giá này để kiểm biên/sức mua */
   price?: number | null;
+  /** Giờ đặt HHMMSS theo giờ VN — diễn giải tuổi lệnh chờ khớp */
+  time?: string | null;
 }

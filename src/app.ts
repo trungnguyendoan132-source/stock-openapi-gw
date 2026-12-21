@@ -957,8 +957,44 @@ export function createApp(deps: Deps) {
   // Mã lệnh theo hình thức công ty nên truyền nguyên văn cùng mã chứng khoán (lỗi mã lệnh trước)
   api.get('/orders/:orderNo', async (c) => {
     const op = opOf(c, 'orders', 'orderStatus');
+    const infoOp = opOf(c, 'analyze', 'stockInfo');
+    const liveOp = opOf(c, 'analyze', 'liveSession');
     requireAnyPermission(c.get('user'), ORDER_VIEW);
-    return c.json(await op(ctx(c), c.req.param('orderNo'), c.req.query('code') ?? ''));
+    const result = await op(ctx(c), c.req.param('orderNo'), c.req.query('code') ?? '');
+    // Lệnh còn mở thì diễn giải như orders/open: agent poll endpoint này sau khi đặt
+    // và cần biết có nên tiếp tục chờ không — khoảng cách giá + cờ sửa/hủy, best-effort.
+    if (result.status === 'open' || result.status === 'partial') {
+      let marketPrice: number | null = null;
+      try {
+        marketPrice = (await infoOp(ctx(c), result.code)).price ?? null;
+      } catch {
+        marketPrice = null;
+      }
+      let auctionPhase: 'ATO' | 'ATC' | null = null;
+      try {
+        const live = await liveOp(ctx(c));
+        auctionPhase = live?.sessionId === '10' ? 'ATO' : live?.sessionId === '30' ? 'ATC' : null;
+      } catch {
+        auctionPhase = null;
+      }
+      const d = new Date(now() + 7 * 3600_000);
+      const nowMinutes = d.getUTCHours() * 60 + d.getUTCMinutes();
+      const enrich = interpretOpenOrder(
+        {
+          orderNo: result.orderNo, code: result.code, side: result.side ?? null, status: result.status,
+          orderQty: result.orderQty, orderPrice: result.price ?? null, filledQty: result.filledQty, time: result.time ?? null,
+        },
+        marketPrice, nowMinutes,
+      );
+      const listed = searchListing(result.code);
+      const amend = amendabilityOf(result.status, auctionPhase, listed?.exchange ?? null);
+      return c.json({
+        ...result,
+        marketPrice: enrich.marketPrice, distancePct: enrich.distancePct, fillPct: enrich.fillPct, openMinutes: enrich.openMinutes, note: enrich.note,
+        canAmend: amend.canAmend, canCancel: amend.canCancel, amendNote: amend.reason,
+      });
+    }
+    return c.json(result);
   });
 
   // ── OTP trading token ────────────────────────────────

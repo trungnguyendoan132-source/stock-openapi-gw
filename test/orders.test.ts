@@ -97,10 +97,20 @@ test('order-status đọc trực tiếp GET /accounts/{acc}/orders/{id}', async 
   fake.stub(`${ORDERS}/999`, { body: vnOrderRow('999', 'HPG', { orderStatus: 'partiallyFilled', fillQuantity: 30, leaveQuantity: 70, averagePrice: 25100 }) });
   const r = await get('/api/orders/999?code=HPG');
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), {
+  const body = await r.json() as Record<string, unknown>;
+  assert.deepEqual({
+    orderNo: body.orderNo, code: body.code, side: body.side, status: body.status, brokerStatus: body.brokerStatus,
+    orderQty: body.orderQty, filledQty: body.filledQty, remainingQty: body.remainingQty, filledPrice: body.filledPrice, price: body.price, time: body.time,
+  }, {
     orderNo: '999', code: 'HPG', side: 'buy', status: 'partial', brokerStatus: 'partiallyFilled',
-    orderQty: 100, filledQty: 30, remainingQty: 70, filledPrice: 25100, price: 25000,
+    orderQty: 100, filledQty: 30, remainingQty: 70, filledPrice: 25100, price: 25000, time: '093000',
   });
+  // lệnh còn mở → diễn giải kèm theo như orders/open
+  assert.equal(body.fillPct, 30);
+  assert.equal(typeof body.canAmend, 'boolean');
+  assert.equal(typeof body.canCancel, 'boolean');
+  assert.ok(typeof body.note === 'string' && (body.note as string).includes('khớp 30%'));
+  assert.ok('distancePct' in body && 'marketPrice' in body && 'amendNote' in body, 'đủ bộ khóa diễn giải');
 });
 
 test('order-status: DNSE từ chối (4xx) thì notFound; lỗi mạng thì không phải notFound', async () => {
