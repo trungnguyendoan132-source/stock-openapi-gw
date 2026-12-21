@@ -528,3 +528,59 @@ test('sổ giá rỗng (ngoài giờ/broker không có) → depth null, phân t�
   assert.equal(body.depth, null);
   assert.ok(typeof body.score === 'number', 'thiếu sổ giá không ảnh hưởng chấm điểm');
 });
+
+test('analyze/market: bluechip structure — VN30 dẫn dắt khi chuỗi VN30 tăng nhanh hơn', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  const vnindex = Array.from({ length: 150 }, (_, i) => 1200 + i * 1);   // +~12.5%/150 phiên, đều
+  const vn30 = Array.from({ length: 150 }, (_, i) => 1500 + i * 3);       // slope tương đối gấp ~2.4 lần VNINDEX
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    const sym = url.searchParams.get('symbol');
+    if (url.searchParams.get('resolution') !== '1D') return { status: 500, body: {} };
+    if (sym === 'VN30') return { body: udf(vn30) };
+    return { body: udf(vnindex) };
+  });
+  fake.stub('/price/VNINDEX/secdef', { body: [{ boardId: 'G1', marketId: 'INDEX', basicPrice: 1500 }] });
+  const r = await get('/api/analyze/market');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  const bc = body.bluechip as Record<string, unknown> | null;
+  assert.ok(bc !== null, 'có nến VN30 thì bluechip hiện diện');
+  // VN30 +14%/20phiên vs VNINDEX +10%/20phiên → dương rõ
+  assert.ok((bc.diff20 as number) > 1.5, `diff20=${bc.diff20}`);
+  assert.equal(bc.verdict, 'blue-chip dẫn dắt');
+});
+
+test('analyze/market: VN30 chậm hơn → dòng tiền lan small/midcap; không có nến VN30 → null', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  const vnindex = Array.from({ length: 150 }, (_, i) => 1200 + i * 1.4);
+  const vn30flat = Array.from({ length: 150 }, () => 1500);               // blue-chip đi ngang
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    const sym = url.searchParams.get('symbol');
+    if (url.searchParams.get('resolution') !== '1D') return { status: 500, body: {} };
+    if (sym === 'VN30') return { body: udf(vn30flat) };
+    return { body: udf(vnindex) };
+  });
+  fake.stub('/price/VNINDEX/secdef', { body: [{ boardId: 'G1', marketId: 'INDEX', basicPrice: 1500 }] });
+  const r = await get('/api/analyze/market');
+  const bc = (await r.json() as Record<string, unknown>).bluechip as Record<string, unknown>;
+  assert.equal(bc.verdict, 'dòng tiền lan small/midcap');
+
+  // VN30 lỗi → bluechip null nhưng phân tích chính không ảnh hưởng
+  const seeded = setup();
+  seeded.fake.stub('/accounts', { body: vnAccounts() });
+  seeded.fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    if (url.searchParams.get('symbol') === 'VN30') return { status: 500, body: {} };
+    if (url.searchParams.get('resolution') !== '1D') return { status: 500, body: {} };
+    return { body: udf(Array.from({ length: 150 }, (_, i) => 1200 + i * 2)) };
+  });
+  seeded.fake.stub('/price/VNINDEX/secdef', { body: [{ boardId: 'G1', marketId: 'INDEX', basicPrice: 1500 }] });
+  const r2 = await seeded.get('/api/analyze/market');
+  const body2 = await r2.json() as Record<string, unknown>;
+  assert.equal(body2.bluechip, null);
+  assert.equal(body2.regime, 'uptrend', 'thiếu VN30 không ảnh hưởng regime');
+});

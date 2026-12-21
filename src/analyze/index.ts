@@ -286,15 +286,26 @@ export interface MarketAnalysis {
   session: SessionContext;
   /** Ngữ cảnh intraday của chỉ số (gap, pace khối lượng toàn thị trường) — null khi không có nến phút */
   intraday: IntradayContext | null;
+  /** Cấu trúc dòng tiền blue-chip: VN30 so với VNINDEX — null khi không lấy được nến VN30 */
+  bluechip: BluechipStructure | null;
   barCount: number;
   disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định';
+}
+
+/** Cấu trúc dòng tiền theo vốn hóa: VN30 (30 blue-chip lớn nhất HOSE) so với VNINDEX toàn thị trường */
+export interface BluechipStructure {
+  /** biên độ VN30 trừ biên độ VNINDEX 20 phiên (điểm %) — dương: blue-chip dẫn dắt */
+  diff20: number | null;
+  diff5: number | null;
+  verdict: 'blue-chip dẫn dắt' | 'dòng tiền lan small/midcap' | 'đồng đều các nhóm' | 'không đủ dữ liệu';
+  note: string;
 }
 
 /**
  * Trạng thái thị trường từ chart ngày của chỉ số + độ rộng (nếu indexInfo có).
  * Regime: uptrend khi giá trên MA20 và MA20 trên MA50; downtrend ngược lại; còn lại sideways.
  */
-export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, opts: { now?: Date; live?: LiveSessionInput; minuteRows?: MinuteRow[] | null } = {}): MarketAnalysis {
+export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, opts: { now?: Date; live?: LiveSessionInput; minuteRows?: MinuteRow[] | null; vn30Chart?: IndexChartResult | null } = {}): MarketAnalysis {
   const now = opts.now ?? new Date();
   const live = opts.live ?? {};
   const bars = barsOf(chart);
@@ -355,6 +366,28 @@ export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartRe
     intraday: opts.minuteRows
       ? intradayContext(opts.minuteRows, datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close, volume: d.bar.volume })), now)
       : null,
+    bluechip: (() => {
+      if (!opts.vn30Chart) return null;
+      const vn30bars = datedBarsOf(opts.vn30Chart).map((d) => ({ date: d.date, close: d.bar.close }));
+      const idxbars = datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close }));
+      const rs = relativeStrength(vn30bars, idxbars);
+      // Ngưỡng ±1.5%/20 phiên: VN30 thường sát VNINDEX nên chênh nhỏ đã có ý nghĩa cấu trúc
+      let verdict: BluechipStructure['verdict'] = 'không đủ dữ liệu';
+      let note = 'thiếu nến chung giữa hai chỉ số để so cấu trúc dòng tiền';
+      if (rs.diff20 !== null) {
+        if (rs.diff20 >= 1.5) {
+          verdict = 'blue-chip dẫn dắt';
+          note = `VN30 vượt VNINDEX ${rs.diff20} điểm %/20 phiên — tiền tập trung large-cap; sóng tăng (hoặc đỡ giảm) nhờ blue-chip, smallcap tụt hậu`;
+        } else if (rs.diff20 <= -1.5) {
+          verdict = 'dòng tiền lan small/midcap';
+          note = `VN30 chậm hơn VNINDEX ${Math.abs(rs.diff20)} điểm %/20 phiên — tiền chạy vào midcap/penny, blue-chip chững; pha thị trường đầu cơ, rủi ro đảo chiều cao hơn`;
+        } else {
+          verdict = 'đồng đều các nhóm';
+          note = `VN30 sát VNINDEX (chênh ${rs.diff20} điểm %/20 phiên) — dòng tiền trải đều các vốn hóa`;
+        }
+      }
+      return { diff20: rs.diff20, diff5: rs.diff5, verdict, note };
+    })(),
     barCount: bars.length,
     disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định',
   };

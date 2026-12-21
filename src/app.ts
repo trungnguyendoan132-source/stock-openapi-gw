@@ -583,17 +583,19 @@ export function createApp(deps: Deps) {
     const chartOp = opOf(c, 'analyze', 'indexChart');
     requirePermission(c.get('user'), 'info');
     const chart = await chartOp(ctx(c), 'VNINDEX', ANALYSIS_QUERY);
-    const [info, minuteChart, liveSession] = await Promise.all([
+    const [info, minuteChart, liveSession, vn30Chart] = await Promise.all([
       attempt(() => opOf(c, 'analyze', 'indexInfo')(ctx(c), 'VNINDEX')),
       // Nến phút 15' của chỉ số — gap/pace toàn thị trường
       attempt(() => chartOp(ctx(c), 'VNINDEX', { period: 'minute', unit: 15, count: 34, date: null })),
       liveSessionOf(c),
+      // VN30 ngày — cấu trúc dòng tiền blue-chip so với VNINDEX
+      attempt(() => chartOp(ctx(c), 'VN30', ANALYSIS_QUERY)),
     ]);
     const minuteRows = minuteChart === null ? null : minuteChart.rows
       .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
       .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
         typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
-    return c.json(analyzeMarket(info, chart, { live: liveSession ?? {}, minuteRows }));
+    return c.json(analyzeMarket(info, chart, { live: liveSession ?? {}, minuteRows, vn30Chart }));
   });
 
   api.get('/analyze/portfolio', async (c) => {
