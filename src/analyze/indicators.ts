@@ -63,6 +63,96 @@ export function rsi(closes: readonly number[], period = 14): number | null {
   return 100 - 100 / (1 + avgGain / avgLoss);
 }
 
+/**
+ * Chuỗi RSI theo thời gian (cùng chiều dài closes, null cho đầu chuỗi thiếu dữ liệu) —
+ * cần cho phân kỳ RSI: so RSI tại hai đỉnh/đáy giá, không chỉ điểm cuối.
+ */
+export function rsiSeries(closes: readonly number[], period = 14): Array<number | null> {
+  const out: Array<number | null> = new Array(closes.length).fill(null);
+  if (closes.length < period + 1) return out;
+  let gain = 0;
+  let loss = 0;
+  for (let i = 1; i <= period; i++) {
+    const d = closes[i] - closes[i - 1];
+    if (d > 0) gain += d; else loss -= d;
+  }
+  let avgGain = gain / period;
+  let avgLoss = loss / period;
+  out[period] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  for (let i = period + 1; i < closes.length; i++) {
+    const d = closes[i] - closes[i - 1];
+    avgGain = (avgGain * (period - 1) + Math.max(d, 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + Math.max(-d, 0)) / period;
+    out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+  }
+  return out;
+}
+
+export interface RsiDivergence {
+  /** Mô tả phân kỳ ÂM (đỉnh giá sau cao hơn nhưng RSI thấp hơn — đà tăng cạn lực), null khi không có */
+  bearish: string | null;
+  /** Mô tả phân kỳ DƯƠNG (đáy giá sau thấp hơn nhưng RSI cao hơn — lực bán cạn), null khi không có */
+  bullish: string | null;
+}
+
+/**
+ * Phân kỳ RSI — tín hiệu đảo chiều kinh điển của phân tích kỹ thuật:
+ * - Âm (bearish): giá tạo đỉnh sau CAO HƠN đỉnh trước nhưng RSI tại đỉnh sau THẤP HƠN — giá lên mà lực yếu đi.
+ * - Dương (bullish): giá tạo đáy sau THẤP HƠN đáy trước nhưng RSI tại đáy sau CAO HƠN — bán mà không còn lực.
+ * Cách đo: đỉnh/đáy gần là cực trị close trong 8 phiên cuối; đỉnh/đáy trước là cực trị trong cửa sổ
+ * 8–30 phiên trước đó. Ngưỡng có nghĩa: giá khác ≥0.5%, RSI khác ≥3 điểm (tránh nhiễu li ti).
+ * Heuristic có kiểm chứng thị giác — không phải điều kiện đủ của đảo chiều, chỉ là cảnh báo sớm.
+ */
+export function rsiDivergence(closes: readonly number[], period = 14): RsiDivergence {
+  const none: RsiDivergence = { bearish: null, bullish: null };
+  const n = closes.length;
+  if (n < period + 31) return none; // cần đủ dài để có RSI tại đỉnh/đáy trước
+  const series = rsiSeries(closes, period);
+  const pct = (a: number, b: number) => ((a - b) / b) * 100;
+
+  // cực trị gần: 8 phiên cuối
+  const nearStart = n - 8;
+  let hiNear = nearStart;
+  let loNear = nearStart;
+  for (let i = nearStart; i < n; i++) {
+    if (closes[i] > closes[hiNear]) hiNear = i;
+    if (closes[i] < closes[loNear]) loNear = i;
+  }
+
+  // cực trị trước: cửa sổ 8–30 phiên trước cực trị gần
+  const extremeIn = (end: number, wantHigh: boolean): number => {
+    const start = Math.max(1, end - 30);
+    const stop = end - 8;
+    if (stop <= start) return -1;
+    let idx = start;
+    for (let i = start; i <= stop; i++) {
+      if (wantHigh ? closes[i] > closes[idx] : closes[i] < closes[idx]) idx = i;
+    }
+    return idx;
+  };
+
+  let bearish: string | null = null;
+  const hiPrior = extremeIn(hiNear, true);
+  if (hiPrior > 0 && series[hiNear] !== null && series[hiPrior] !== null) {
+    const priceUp = closes[hiNear] > closes[hiPrior] * 1.005;
+    const rsiDown = series[hiNear]! < series[hiPrior]! - 3;
+    if (priceUp && rsiDown) {
+      bearish = `phân kỳ RSI âm: giá đỉnh sau ${closes[hiNear].toLocaleString('vi-VN')} cao hơn đỉnh trước ${closes[hiPrior].toLocaleString('vi-VN')} (+${pct(closes[hiNear], closes[hiPrior]).toFixed(1)}%) nhưng RSI giảm ${series[hiPrior]!.toFixed(0)} → ${series[hiNear]!.toFixed(0)} — đà tăng cạn lực, coi chừng đảo chiều giảm`;
+    }
+  }
+
+  let bullish: string | null = null;
+  const loPrior = extremeIn(loNear, false);
+  if (loPrior > 0 && series[loNear] !== null && series[loPrior] !== null) {
+    const priceDown = closes[loNear] < closes[loPrior] * 0.995;
+    const rsiUp = series[loNear]! > series[loPrior]! + 3;
+    if (priceDown && rsiUp) {
+      bullish = `phân kỳ RSI dương: giá đáy sau ${closes[loNear].toLocaleString('vi-VN')} thấp hơn đáy trước ${closes[loPrior].toLocaleString('vi-VN')} (${pct(closes[loNear], closes[loPrior]).toFixed(1)}%) nhưng RSI tăng ${series[loPrior]!.toFixed(0)} → ${series[loNear]!.toFixed(0)} — lực bán cạn kiệt, có thể đảo chiều tăng`;
+    }
+  }
+  return { bearish, bullish };
+}
+
 export interface MacdResult {
   macd: number;
   signal: number;

@@ -7,7 +7,7 @@
  */
 
 import {
-  advanceCount, annualizedVolatility, atr, bollinger, macd, maxDrawdown, offHigh, roc, rsi, sma,
+  advanceCount, annualizedVolatility, atr, bollinger, macd, maxDrawdown, offHigh, roc, rsi, rsiDivergence, sma,
   supportResistance, volumeRatio, type Bar, type BollingerResult, type MacdResult,
 } from './indicators.ts';
 
@@ -275,7 +275,9 @@ export function scoreStock(input: SignalInput): { signal: StockSignal; bars: Bar
   const raw = components.reduce((a, c) => a + c.points, 0);
   const score = Math.max(-100, Math.min(100, raw));
 
+  const divergence = rsiDivergence(closes);
   const dataNotes: string[] = [...volatility.notes];
+  if (divergence.bullish) dataNotes.push(divergence.bullish);
   if (bars.length < 60) dataNotes.push(`chuỗi chỉ ${bars.length} nến — MA50/MA100 và vị trí 52 tuần thiếu tin cậy`);
   if (bars.length < 120) dataNotes.push('chuỗi ngắn hơn một vụ phân tích đầy đủ (~120 nến) — đọc điểm với thận trọng');
   const dd = maxDrawdown(closes);
@@ -286,7 +288,7 @@ export function scoreStock(input: SignalInput): { signal: StockSignal; bars: Bar
       score,
       label: labelOf(score),
       components,
-      riskFlags: [...momentum.flags, ...position.flags],
+      riskFlags: [...momentum.flags, ...position.flags, ...(divergence.bearish ? [divergence.bearish] : [])],
       dataNotes,
     },
     bars,

@@ -467,3 +467,47 @@ test('chuỗi 21-24 nến: breakout không chấm (thiếu nền 25 nến)', () 
     assert.match(bo.detail, /ngắn/);
   }
 });
+
+// ── Phân kỳ RSI ──────────────────────────────────────
+
+test('phân kỳ RSI âm: đỉnh sau cao hơn nhưng RSI thấp hơn → riskFlags cảnh báo đảo chiều', () => {
+  // rally mạnh tới đỉnh ~99.4 (phiên 20), điều chỉnh, leo chậm lên 100.8 ở cuối
+  const up1 = Array.from({ length: 20 }, (_, i) => 88 + i * 0.6);
+  const down = Array.from({ length: 8 }, (_, i) => 99.4 - i * 0.5);
+  const up2 = Array.from({ length: 17 }, (_, i) => 96 + i * 0.3);
+  const closes = [...up1, ...down, ...up2];
+  const bars = closes.map((close) => ({ open: close, high: close * 1.005, low: close * 0.995, close, volume: 1000 }));
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const flag = a.riskFlags.find((f) => f.includes('phân kỳ RSI âm'));
+  assert.ok(flag, `phải có cờ phân kỳ âm, flags: ${a.riskFlags.join(' | ')}`);
+  assert.match(flag, /đà tăng cạn lực/);
+});
+
+test('phân kỳ RSI dương: đáy sau thấp hơn nhưng RSI cao hơn → dataNotes (không phải cờ rủi ro)', () => {
+  const dn1 = Array.from({ length: 20 }, (_, i) => 100 - i * 0.8);
+  const bounce = Array.from({ length: 8 }, (_, i) => 84.8 + i * 0.5);
+  const dn2 = Array.from({ length: 17 }, (_, i) => 88.3 - i * 0.25);
+  const closes = [...dn1, ...bounce, ...dn2];
+  const bars = closes.map((close) => ({ open: close, high: close * 1.005, low: close * 0.995, close, volume: 1000 }));
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const note = a.dataNotes.find((n2) => n2.includes('phân kỳ RSI dương'));
+  assert.ok(note, `phải có note phân kỳ dương, notes: ${a.dataNotes.join(' | ')}`);
+  assert.match(note, /lực bán cạn kiệt/);
+  assert.equal(a.riskFlags.filter((f) => f.includes('phân kỳ RSI dương')).length, 0, 'tín hiệu tích cực không nằm trong cờ rủi ro');
+});
+
+test('tăng đều một mạch không có phân kỳ — không nhiễu', () => {
+  const closes = Array.from({ length: 60 }, (_, i) => 90 + i * 0.5);
+  const bars = closes.map((close) => ({ open: close, high: close * 1.005, low: close * 0.995, close, volume: 1000 }));
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  assert.equal(a.riskFlags.filter((f) => f.includes('phân kỳ RSI')).length, 0);
+  assert.equal(a.dataNotes.filter((n) => n.includes('phân kỳ RSI')).length, 0);
+});
+
+test('chuỗi ngắn dưới 45 nến: không đo phân kỳ — không crash', () => {
+  const closes = Array.from({ length: 30 }, (_, i) => 90 + i * 0.3);
+  const bars = closes.map((close) => ({ open: close, high: close * 1.005, low: close * 0.995, close, volume: 1000 }));
+  const a = analyzeStock('ABC', chartOf(bars), null);
+  assert.ok(a, 'vẫn phân tích được');
+  assert.equal(a!.riskFlags.filter((f) => f.includes('phân kỳ RSI')).length, 0);
+});
