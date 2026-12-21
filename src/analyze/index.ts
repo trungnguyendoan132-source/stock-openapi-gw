@@ -14,6 +14,7 @@ import { signalHistory, type SignalHistory } from './backtest.ts';
 import { intradayContext, type IntradayContext, type MinuteRow } from './intraday.ts';
 import { analyzeDepth, type DepthAnalysis, type DepthInput } from './depth.ts';
 import { relativeStrength, type RelativeStrength } from './relative.ts';
+import { volumeProfile, type VolumeProfile } from './volume-profile.ts';
 import { sessionContext, type LiveSessionInput, type SessionContext } from './session.ts';
 
 export type { SignalLabel, StockSignal };
@@ -146,6 +147,8 @@ export interface StockAnalysis {
   benchmarkIndex: string;
   /** Thanh khoản: giá trị khớp trung bình 20 phiên, TỶ ĐỒNG — thước đo thoát vị thế của TTCK VN */
   liquidity: { avgDailyValue20Billion: number | null };
+  /** Phân phối khối lượng theo giá 250 phiên — POC và vùng tích lũy là hỗ trợ/kháng cự theo TIỀN (khác pivot theo giá ở levels) */
+  volumeProfile: VolumeProfile | null;
   /** Số nến đã dùng — agent biết độ tin cậy của phân tích */
   barCount: number;
   disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định';
@@ -252,6 +255,9 @@ export function analyzeStock(
     liquidityFlags.push(`thanh khoản thấp: trung bình ~${avgDailyValue20Billion} tỷ/phiên — lệnh vài trăm triệu đã trượt giá đáng kể, chia nhỏ lệnh và dùng LO`);
   }
 
+  // Vùng tích lũy theo khối lượng — bổ sung cho levels (pivot theo giá): hỗ trợ/kháng cự theo TIỀN
+  const profile = volumeProfile(result.bars);
+
   // Phân kỳ đa khung: ngày nói một đằng tuần nói một nẻo — agent phải biết
   const extraNotes: string[] = [];
   if (weeklyTrend.state === 'giảm' && result.signal.score >= 15) extraNotes.push('PHÂN KỲ KHUNG: tín hiệu ngày tích cực nhưng xu hướng tuần vẫn giảm — nhịp hồi trong downtrend, không phải đảo chiều');
@@ -315,6 +321,7 @@ export function analyzeStock(
       : null,
     benchmarkIndex: opts.benchmarkIndex ?? 'VNINDEX',
     liquidity: { avgDailyValue20Billion },
+    volumeProfile: profile,
     barCount: result.bars.length,
     disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',
   };
