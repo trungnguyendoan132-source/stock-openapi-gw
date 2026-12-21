@@ -42,6 +42,7 @@ const checks = [
   ['GET', '/api/analyze/market'],
   ['GET', '/api/balance'],
   ['GET', '/api/loans'],
+  ['GET', '/api/rights'],
   ['GET', '/api/otp'],
 ];
 

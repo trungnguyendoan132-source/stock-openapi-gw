@@ -83,3 +83,54 @@ test('luật số lượng và kiểu lệnh: hỏi trước khi xem trước, k
   assert.match(rules, /Đừng đoán số lượng/);
   assert.match(rules, /đừng mặc định thị giá/i);
 });
+
+// ── Guide khớp thực tế: schema analyze không trôi ────
+
+test('schema analyze/stocks trong guide khớp key thật của analyzeStock — chống trôi tài liệu', async () => {
+  const { analyzeStock } = await import('../src/analyze/index.ts');
+  // fixture nến tối thiểu hợp lệ
+  const rows = Array.from({ length: 150 }, (_, i) => ({
+    date: `2025${String(Math.floor(i / 28) + 1).padStart(2, '0')}${String((i % 28) + 1).padStart(2, '0')}`,
+    open: 100 + i * 0.1, high: 101 + i * 0.1, low: 99 + i * 0.1, close: 100 + i * 0.1, volume: 1000, amount: null,
+  })).reverse();
+  const a = analyzeStock('HPG', { code: 'HPG', period: 'day', unit: null, rows, truncated: false }, null);
+  assert.ok(a, 'fixture phải phân tích được');
+  const actual = new Set(Object.keys(a!));
+  // bóc danh sách key trong guide: dòng analyze/stocks, phần trong {…}
+  const line = text.split('\n').find((l) => l.includes('/api/analyze/stocks/{mã}'));
+  assert.ok(line, 'guide có dòng analyze/stocks');
+  const docMatch = line!.match(/\{"([^}]+)\}/);
+  assert.ok(docMatch, 'dòng có schema dạng {…}');
+  const documented = new Set(
+    docMatch![1].split(',').map((k) => k.trim().replace(/"/g, '')).filter((k) => /^[a-zA-Z]+$/.test(k)),
+  );
+  // mọi key guide hứa phải có thật
+  for (const k of documented) {
+    assert.ok(actual.has(k), `guide hứa "${k}" nhưng analyzeStock không trả — trôi tài liệu`);
+  }
+  // mọi key quan trọng của output phải được guide nhắc (cho phép vài key nội bộ phụ)
+  const undocumented = [...actual].filter((k) => !documented.has(k));
+  assert.deepEqual(undocumented, [], `analyzeStock trả ${undocumented.join(', ')} nhưng guide không nhắc — cập nhật guide`);
+});
+
+test('schema analyze/market trong guide khớp key thật của analyzeMarket', async () => {
+  const { analyzeMarket } = await import('../src/analyze/index.ts');
+  const rows = Array.from({ length: 150 }, (_, i) => ({
+    date: `2025${String(Math.floor(i / 28) + 1).padStart(2, '0')}${String((i % 28) + 1).padStart(2, '0')}`,
+    open: 1200 + i, high: 1205 + i, low: 1195 + i, close: 1200 + i, volume: 100000, amount: null,
+  })).reverse();
+  const m = analyzeMarket(null, { code: 'VNINDEX', name: 'VN-Index', period: 'day', unit: null, rows, truncated: false });
+  const actual = new Set(Object.keys(m));
+  const line = text.split('\n').find((l) => l.includes('/api/analyze/market'));
+  assert.ok(line);
+  const docMatch = line!.match(/\{"([^}]+)\}/);
+  assert.ok(docMatch);
+  const documented = new Set(
+    docMatch![1].split(',').map((k) => k.trim().replace(/"/g, '')).filter((k) => /^[a-zA-Z]+$/.test(k)),
+  );
+  for (const k of documented) {
+    assert.ok(actual.has(k), `guide hứa "${k}" nhưng analyzeMarket không trả`);
+  }
+  const undocumented = [...actual].filter((k) => !documented.has(k));
+  assert.deepEqual(undocumented, [], `analyzeMarket trả ${undocumented.join(', ')} nhưng guide không nhắc`);
+});
