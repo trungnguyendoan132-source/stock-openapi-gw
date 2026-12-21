@@ -661,3 +661,26 @@ test('analyze/market?index=linh tinh: 400 với thông báo chỉ số hỗ tr�
   assert.equal(r.status, 400);
   assert.match((await r.json() as { error: string }).error, /VNINDEX.*HNXINDEX.*UPCOM/);
 });
+
+test('chuỗi có phiên vượt biên sàn → dataNotes cảnh báo MÉO CHUỖI GIÁ end-to-end', async () => {
+  const { get, fake } = setup();
+  // uptrend đều +0.1/phiên, chèn một cú rơi 25% giữa chuỗi (mô phỏng chia thưởng cổ phiếu)
+  const closes = Array.from({ length: 150 }, (_, i) => 20 + i * 0.1);
+  closes[100] = closes[99] * 0.75;
+  closes[101] = closes[100] * 1.02;
+  seedAnalyze(fake, closes);
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  const notes = body.dataNotes as string[];
+  assert.ok(notes.some((n) => n.includes('MÉO CHUỖI GIÁ')), `phải cảnh báo méo chuỗi — notes: ${JSON.stringify(notes)}`);
+});
+
+test('chuỗi sạch trong biên sàn → không có cảnh báo méo', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, (_, i) => 20 + i * 0.1));
+  const r = await get('/api/analyze/stocks/HPG');
+  const body = await r.json() as Record<string, unknown>;
+  const notes = body.dataNotes as string[];
+  assert.ok(!notes.some((n) => n.includes('MÉO CHUỖI GIÁ')), 'uptrend đều không được báo méo');
+});

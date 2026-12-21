@@ -575,7 +575,7 @@ export function createApp(deps: Deps) {
     ]);
     const foreign = inv?.investors?.[0] ?? null;
     const minuteRows = mapMinute(minuteChart);
-    const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart, depth: book, benchmarkIndex: benchmarkIndexOf(searchListing(code)?.exchange) });
+    const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart, depth: book, benchmarkIndex: benchmarkIndexOf(searchListing(code)?.exchange), exchange: searchListing(code)?.exchange ?? null });
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });
@@ -644,6 +644,7 @@ export function createApp(deps: Deps) {
           live,
           indexChart: (indexCharts.get(benchmark) ?? null) as import('./brokers/results.ts').IndexChartResult | null,
           benchmarkIndex: benchmark,
+          exchange: searchListing(h.code)?.exchange ?? null,
         }));
       } catch {
         scores.set(h.code, null);

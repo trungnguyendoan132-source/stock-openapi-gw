@@ -192,6 +192,7 @@ Ngoài score, analyze còn trả:
 - levels: mốc giá tham chiếu cho stop/target — support/resistance 60 phiên + atr14 (đồng) + atr14Pct (% giá). Đây là con số user cần khi hỏi "stop ở đâu": stop cách entry 1.5–2×ATR hoặc dưới hỗ trợ là tham chiếu phổ biến, nhưng quyết định là của user.
 - patterns: mô hình nến Nhật trên các nến cuối (doji, hammer, nhấn chìm, sao mai/sao hôm…) — xác nhận ngắn hạn, cần phiên sau xác nhận.
 - weeklyTrend: xu hướng khung TUẦN (resample từ nến ngày). Phân kỳ khung (ngày tăng/tuần giảm) có cảnh báo trong dataNotes.
+- dataNotes "MÉO CHUỖI GIÁ": phiên đóng cửa-v-đóng cửa vượt biên sàn (HOSE 7%/HNX 10%/UPCOM 15%) là KHÔNG THỂ trong giao dịch thường — nghĩa là chia tách/cổ tức cổ phiếu (giá tham chiếu điều chỉnh) hoặc tái giao dịch sau treo giò. Khi thấy cảnh báo này, MA/RSI/drawdown trước mốc đó méo — ưu tiên đọc các phiên gần, không kết luận kỹ thuật trên chuỗi dài.
 - history: thống kê quá khứ của trạng thái tương tự trên chính mã này — bao nhiêu lần, win rate và lợi suất trung bình/trung vị/xấu nhất sau 5/10/20 phiên.
   Mẫu nhỏ, không trượt giá/phí — đọc như tham khảo định tính, TUYỆT ĐỐI không trình bày như xác suất tương lai.
 - session: phiên giao dịch lúc phân tích (ATO/liên tục/nghỉ trưa/ATC/đóng cửa/nghỉ lễ/tạm ngưng) — biết dữ liệu live hay chốt phiên. Trạng thái lấy THẬT từ sàn qua DNSE (gồm cả lịch nghỉ lễ và halt), chỉ khi mất kết nối mới rơi về ước lượng theo giờ.

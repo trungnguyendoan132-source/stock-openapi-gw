@@ -163,6 +163,43 @@ export function benchmarkIndexOf(exchange: string | null | undefined): 'VNINDEX'
   return 'VNINDEX';
 }
 
+/** Biên độ dao động sàn (%): HOSE ±7, HNX ±10, UPCOM ±15 — theo quy định hiện hành */
+export function priceBandPctOf(exchange: string | null | undefined): number {
+  if (exchange === 'HNX') return 10;
+  if (exchange === 'UPCOM') return 15;
+  return 7;
+}
+
+/** Quét méo chuỗi giá: phiên đóng cửa-v-đóng cửa vượt biên độ sàn là KHÔNG THỂ xảy ra trong
+ * giao dịch thường — nghĩa là chia tách/cổ tức cổ phiếu lớn (giá tham chiếu điều chỉnh) hoặc
+ * tái giao dịch sau treo giò không biên. Cả hai đều làm méo MA/RSI/drawdown phía trước sự kiện.
+ * Dung sai +0.5% bù làm tròn giá. Trả null khi chuỗi sạch. */
+export function distortionScan(
+  /** nến ngày CHRONOLOGICAL (cũ trước — chuẩn pipeline analyze, KHÔNG phải thứ tự rows của chart) */
+  bars: { date?: string; close: number }[],
+  bandPct: number,
+): { events: number; worstPct: number; lastDate: string | null } | null {
+  let events = 0;
+  let worstPct = 0;
+  let lastDate: string | null = null;
+  // Chuẩn pipeline: chronological (cũ trước — như barsOf/datedBarsOf trả ra).
+  // Cặp (prev=bars[i-1] cũ, cur=bars[i] mới), biên độ tính theo nến cũ làm mẫu.
+  for (let i = 1; i < bars.length; i++) {
+    const prev = bars[i - 1].close;
+    const cur = bars[i].close;
+    if (prev <= 0 || cur <= 0) continue;
+    const pct = ((cur - prev) / prev) * 100;
+    if (Math.abs(pct) > bandPct + 0.5) {
+      events++;
+      if (Math.abs(pct) > Math.abs(worstPct)) worstPct = Math.round(pct * 10) / 10;
+      // Phiên méo là nến MỚI của cặp (ngày xảy ra điều chỉnh) — max ngày vì quét từ cũ tới mới
+      const d = bars[i].date ?? null;
+      if (d !== null && (lastDate === null || d > lastDate)) lastDate = d;
+    }
+  }
+  return events === 0 ? null : { events, worstPct, lastDate };
+}
+
 export interface AnalyzeStockOptions {
   now?: Date;
   live?: LiveSessionInput;
@@ -174,6 +211,8 @@ export interface AnalyzeStockOptions {
   depth?: DepthInput | null;
   /** Mã chỉ số chuẩn đã dùng cho indexChart — echo vào output để agent biết so với cái gì (mặc định VNINDEX) */
   benchmarkIndex?: string;
+  /** Sàn của mã (HOSE/HNX/UPCOM) — để chọn đúng biên độ khi quét méo chuỗi giá do chia tách */
+  exchange?: string | null;
 }
 
 export function analyzeStock(
@@ -217,6 +256,13 @@ export function analyzeStock(
   const extraNotes: string[] = [];
   if (weeklyTrend.state === 'giảm' && result.signal.score >= 15) extraNotes.push('PHÂN KỲ KHUNG: tín hiệu ngày tích cực nhưng xu hướng tuần vẫn giảm — nhịp hồi trong downtrend, không phải đảo chiều');
   if (weeklyTrend.state === 'tăng' && result.signal.score <= -15) extraNotes.push('PHÂN KỲ KHUNG: tín hiệu ngày tiêu cực nhưng xu hướng tuần vẫn tăng — có thể là nhịp chỉnh trong uptrend');
+
+  // Méo chuỗi giá do chia tách/cổ tức/treo giò — chỉ báo kỹ thuật nói dối khi chuỗi không điều chỉnh
+  const distortion = distortionScan(datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close })), priceBandPctOf(opts.exchange));
+  if (distortion !== null) {
+    const when = distortion.lastDate ? `, gần nhất phiên ${distortion.lastDate}` : '';
+    extraNotes.push(`MÉO CHUỖI GIÁ: ${distortion.events} phiên biến động đóng cửa vượt biên sàn (lớn nhất ${distortion.worstPct}%${when}) — gần như chắc chắn chia tách/cổ tức cổ phiếu hoặc tái giao dịch sau treo giò; MA/RSI/drawdown trước mốc đó méo, đọc chỉ báo thận trọng và ưu tiên các phiên gần`);
+  }
   return {
     code,
     name: info?.name ?? null,
