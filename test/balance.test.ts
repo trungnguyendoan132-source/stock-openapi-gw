@@ -78,3 +78,38 @@ test('thiếu tradeQuantity: awaitingQty null — không bịa số', async () =
   assert.equal(body.holdings[0].awaitingQty, null);
   assert.deepEqual(body.warnings, []);
 });
+
+test('breakEvenPrice từ broker được surface — giá hòa vốn đã gồm phí', async () => {
+  const { get, fake } = setup();
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/positions`, { body: { positions: [
+    { symbol: 'HPG', accumulateQuantity: 1000, tradeQuantity: 1000, costPrice: 24000, marketPrice: 25000, breakEvenPrice: 24180 },
+  ] } });
+  const body = await (await get('/api/balance')).json() as any;
+  assert.equal(body.holdings[0].breakEvenPrice, 24180, 'giá hòa vốn do broker tính — bán trên 24.180đ mới thật lãi');
+});
+
+test('thiếu breakEvenPrice: null không bịa', async () => {
+  const { get, fake } = setup();
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/positions`, { body: { positions: [
+    { symbol: 'HPG', accumulateQuantity: 1000, tradeQuantity: 1000, costPrice: 24000, marketPrice: 25000 },
+  ] } });
+  const body = await (await get('/api/balance')).json() as any;
+  assert.equal(body.holdings[0].breakEvenPrice, null);
+});
+
+test('cash: cổ tức chờ về + lãi tiền gửi + tiền bán chờ về được surface', async () => {
+  const { get, fake } = setup();
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/balances`, { body: {
+    stock: {
+      totalCash: 316338724, availableCash: 300000000, cashDividendReceiving: 11100000,
+      depositInterest: 71570, receivableCash: 5200000, orderSecured: 7903713, totalDebt: 9491548,
+      withdrawableCash: 312369318,
+    },
+  } });
+  const res = await get('/api/cash');
+  assert.equal(res.status, 200);
+  const body = await res.json() as any;
+  assert.equal(body.dividendReceiving, 11100000);
+  assert.equal(body.depositInterest, 71570);
+  assert.equal(body.blocked, 7903713, 'tiền phong tỏa cho lệnh treo');
+});

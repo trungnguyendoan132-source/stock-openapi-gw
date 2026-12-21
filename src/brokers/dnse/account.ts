@@ -89,6 +89,10 @@ export async function cash(ctx: Ctx) {
     debt: numOf(row, 'totalDebt', 'debt'),
     withdrawable: numOf(row, 'withdrawableCash', 'withdrawable'),
     stockValue: numOf(row, 'stockValue', 'securitiesValue'),
+    /** Tiền cổ tức chờ về — đã chốt quyền, chưa về tài khoản */
+    dividendReceiving: numOf(row, 'cashDividendReceiving', 'dividendReceiving'),
+    /** Lãi tiền gửi không kỳ hạn tích lũy */
+    depositInterest: numOf(row, 'depositInterest'),
   };
 }
 
@@ -114,6 +118,7 @@ function holdingOf(row: Record<string, unknown>): Holding | null {
     sellableQty,
     awaitingQty: qty !== null && sellableQty !== null ? Math.max(0, qty - sellableQty) : null,
     avgPrice: cost,
+    breakEvenPrice: numOf(row, 'breakEvenPrice', 'breakevenPrice', 'breakEven'),
     price: market,
     evalAmount,
     profit,

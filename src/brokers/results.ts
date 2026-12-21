@@ -176,6 +176,9 @@ export interface Holding {
    * null khi thiếu một trong hai nguồn. Câu hỏi kinh điển của người mới: "sao không bán được cổ vừa mua?" */
   awaitingQty: number | null;
   avgPrice: number | null;
+  /** Giá HÒA VỐN do broker tính đã gồm phí/thuế — bán trên giá này mới thật sự lãi.
+   * Câu trả lời cho "lãi bao nhiêu mới đủ phí" mà không cần relay tự ước phí. null khi broker không trả. */
+  breakEvenPrice: number | null;
   price: number | null;
   evalAmount: number | null;
   profit: number | null;
