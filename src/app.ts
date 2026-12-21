@@ -17,6 +17,7 @@ import {
 import { parseOrderFilter, type OrderLog } from './audit.ts';
 import { ensureBound, type BindDeps } from './binding.ts';
 import { analyzeMarket, analyzeStock, benchmarkIndexOf, scanPortfolio } from './analyze/index.ts';
+import { parseScanCodes, pooled, scanRowOf, SCAN_CAP, SCAN_CONCURRENCY, type ScanRow } from './analyze/scan.ts';
 import { positionSize, SizeInputError } from './analyze/sizing.ts';
 import { tickStep } from './brokers/dnse/orders.ts';
 import { searchListing } from './brokers/dnse/listing.ts';
@@ -578,6 +579,62 @@ export function createApp(deps: Deps) {
     const analysis = analyzeStock(code, chart, info, foreign, { live: liveSession ?? {}, minuteRows, indexChart, depth: book, benchmarkIndex: benchmarkIndexOf(searchListing(code)?.exchange), exchange: searchListing(code)?.exchange ?? null });
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
+  });
+
+  // Quét compact nhiều mã một lần — sàng lọc trước khi phân tích sâu 1-2 mã đáng chú ý.
+  // Chủ động bỏ nến phút/sổ giá/khối ngoại: scan 30 mã mà kèm các lớp đó là hàng trăm call DNSE (rate-limit),
+  // trong khi scan chỉ cần đủ con số để xếp hạng. Chart chỉ số theo sàn fetch một lần dùng chung.
+  api.get('/analyze/scan', async (c) => {
+    const chartOp = opOf(c, 'analyze', 'stockChart');
+    requirePermission(c.get('user'), 'info');
+    const codes = parseScanCodes(c.req.query('codes'));
+    if (codes.length === 0) {
+      return c.json({ error: 'Thiếu tham số codes — danh sách mã cách nhau bởi dấu phẩy. Ví dụ: /api/analyze/scan?codes=HPG,HSG,NKG' }, 400);
+    }
+    if (codes.length > SCAN_CAP) {
+      return c.json({ error: `Tối đa ${SCAN_CAP} mã một lần quét (nhận ${codes.length}) — chia nhỏ danh sách. Giới hạn này giữ scan trong ngưỡng rate-limit của DNSE.` }, 400);
+    }
+    // Chart chỉ số chuẩn của từng sàn cần thiết — fetch một lần dùng chung cho mọi mã cùng sàn
+    const exchanges = [...new Set(codes.map((code) => searchListing(code)?.exchange ?? 'HOSE'))];
+    const indexNames = [...new Set(exchanges.map((ex) => benchmarkIndexOf(ex)))];
+    const indexEntries = await Promise.all(indexNames.map(async (name) => {
+      const chart = await attempt(() => opOf(c, 'analyze', 'indexChart')(ctx(c), name, ANALYSIS_QUERY));
+      return [name, chart ?? null] as const;
+    }));
+    const indexCharts = new Map(indexEntries);
+    const live = (await liveSessionOf(c)) ?? {};
+    const rows: ScanRow[] = [];
+    const errors: Array<{ code: string; error: string }> = [];
+    await pooled(codes, SCAN_CONCURRENCY, async (code) => {
+      try {
+        const exchange = searchListing(code)?.exchange ?? null;
+        const [chart, info] = await Promise.all([
+          chartOp(ctx(c), code, ANALYSIS_QUERY),
+          attempt(() => opOf(c, 'analyze', 'stockInfo')(ctx(c), code)),
+        ]);
+        const benchmark = benchmarkIndexOf(exchange);
+        const analysis = analyzeStock(code, chart, info ?? null, null, {
+          live,
+          indexChart: indexCharts.get(benchmark) ?? null,
+          benchmarkIndex: benchmark,
+          exchange,
+        });
+        if (analysis === null) {
+          errors.push({ code, error: 'không đủ dữ liệu nến (cần ít nhất 20 nến ngày)' });
+          return;
+        }
+        rows.push(scanRowOf(analysis, exchange));
+      } catch (err) {
+        errors.push({ code, error: err instanceof Error ? err.message : 'lỗi không rõ' });
+      }
+    });
+    rows.sort((a, b) => b.score - a.score);
+    return c.json(stockNames.learnFrom({
+      count: rows.length,
+      rows,
+      errors,
+      note: 'Xếp theo score giảm dần. Scan chỉ sàng lọc — trước khi quyết định hãy phân tích sâu từng mã bằng /api/analyze/stocks/{mã} (đầy đủ nến phút, sổ giá, khối ngoại, mô hình nến).',
+    }));
   });
 
   api.get('/analyze/market', async (c) => {

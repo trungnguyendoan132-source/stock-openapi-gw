@@ -53,6 +53,7 @@ const TABLE: Row[] = [
   { method: 'GET', route: '/api/analyze/stocks/:code', feature: 'analyze', validates: 'info; mã VN', requests: [{ path: '/api/analyze/stocks/HPG', op: 'stockChart' }] },
   { method: 'GET', route: '/api/analyze/market', feature: 'analyze', validates: 'info', requests: [{ path: '/api/analyze/market', op: 'indexChart' }] },
   { method: 'GET', route: '/api/analyze/portfolio', feature: 'analyze', validates: 'balance', requests: [{ path: '/api/analyze/portfolio', op: 'balance' }] },
+  { method: 'GET', route: '/api/analyze/scan', feature: 'analyze', validates: 'info; codes không rỗng, tối đa 30 mã', requests: [{ path: '/api/analyze/scan?codes=HPG,VNM', op: 'stockChart' }] },
   { method: 'GET', route: '/api/analyze/size', feature: 'analyze', validates: 'info; entry/stop/risk số dương', requests: [{ path: '/api/analyze/size?entry=25500&stop=24000&risk=10000000', op: 'stockChart' }] },
   { method: 'GET', route: '/api/index/:code/chart', feature: 'index-chart', validates: 'info; mã chỉ số; period/unit theo bảng index-chart', requests: [{ path: '/api/index/VNINDEX/chart?period=day', op: 'indexChart' }] },
   { method: 'GET', route: '/api/balance', feature: 'balance', validates: 'balance', requests: [{ path: '/api/balance', op: 'balance' }] },

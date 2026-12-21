@@ -30,6 +30,7 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py analyze HPG                   phân tích kỹ thuật định lượng một mã (điểm tín hiệu, cờ rủi ro)
   python3 stock_openapi_gw.py market-scan [HNXINDEX|UPCOM]  trạng thái thị trường (mặc định VNINDEX; chọn sàn nhà khác nếu cần)
   python3 stock_openapi_gw.py portfolio-scan                quét rủi ro danh mục (tập trung, margin, T+2)
+  python3 stock_openapi_gw.py scan HPG HSG NKG                quét compact nhiều mã, xếp theo score — sàng lọc trước khi phân tích sâu
   python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG]
                                                           toán size vị thế: giá mua, giá cắt lỗ, ngân sách rủi ro (đồng)
                                                           -> số cổ tối đa tròn lô 100. KHÔNG phải khuyến nghị
@@ -250,6 +251,11 @@ def portfolio_scan():
     return _call("GET", "/analyze/portfolio")
 
 
+def scan_codes(codes):
+    """Quét compact nhiều mã, xếp theo score — sàng lọc trước khi phân tích sâu; tối đa 30 mã"""
+    return _call("GET", "/analyze/scan" + _query([("codes", ",".join(codes))]))
+
+
 def position_size(entry, stop, risk, target=None, code=None):
     """Toán size vị thế: rủi ro tối đa risk đồng nếu chạm stop -> số cổ tối đa (tròn xuống lô 100)"""
     params = [("entry", entry), ("stop", stop), ("risk", risk)]
@@ -468,6 +474,8 @@ def _run(cmd, rest, opts):
         return market_scan(rest[0] if rest else None)
     if cmd == "portfolio-scan" and not rest:
         return portfolio_scan()
+    if cmd == "scan" and rest:
+        return scan_codes(rest)
     if cmd == "size" and len(rest) == 3:
         entry, stop, risk = _ints(rest, "size 25500 24000 10000000")
         target = opts.get("--target")
