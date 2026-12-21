@@ -514,7 +514,7 @@ export function scanPortfolio(balance: BalanceResult, scores: ReadonlyMap<string
   }
   const compared = marketComparison.stronger + marketComparison.weaker + marketComparison.inline;
   if (compared >= 2 && marketComparison.weaker > compared / 2) {
-    flags.push(`${marketComparison.weaker}/${compared} vị thế YẾU HƠN VNINDEX — danh mục đang bị bỏ lại phía sau thị trường, xem lại từng mã yếu`);
+    flags.push(`${marketComparison.weaker}/${compared} vị thế YẾU HƠN chỉ số chuẩn sàn nhà — danh mục đang bị bỏ lại phía sau thị trường, xem lại từng mã yếu`);
   }
 
   return {

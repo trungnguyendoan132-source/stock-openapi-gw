@@ -227,6 +227,7 @@ UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. L
 python3 stock_openapi_gw.py balance                     danh mục: mã, số lượng, bán được (sellableQty), giá vốn, lãi/lỗ
 python3 stock_openapi_gw.py cash                        số dư tiền và sức mua
 python3 stock_openapi_gw.py loans                       khoản vay margin: dư nợ, lãi suất %/năm, ngày đáo hạn, warnings sắp/quá hạn
+python3 stock_openapi_gw.py rights                      sự kiện quyền: quyền mua chưa đăng ký (mất tiền nếu quên), cổ tức/thưởng chờ về
 python3 stock_openapi_gw.py history [--from 20261101] [--to 20261211]   lịch sử lệnh mọi trạng thái (mặc định 30 ngày)
 
 ### Đặt lệnh (quyền buy·sell — luôn xem trước, xin duyệt, rồi mới --confirm)

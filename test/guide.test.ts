@@ -220,3 +220,16 @@ test('schema /api/analyze/size trong guide khớp PositionSize thật', async ()
   assert.ok(keys.length >= 8, `bóc được keys: ${keys}`);
   assertSchemaMatches('/api/analyze/size', keys, 'PositionSize');
 });
+
+test('mọi lệnh client dispatch được đều xuất hiện trong guide — chống trôi bảng lệnh', () => {
+  const src = readFileSync(new URL('../src/client-script.ts', import.meta.url), 'utf8');
+  // lệnh dispatch dạng cmd == "x" và cmd in ("buy","sell")
+  const cmds = new Set<string>();
+  for (const m of src.matchAll(/cmd == "([a-z][a-z0-9-]+)"/g)) cmds.add(m[1]);
+  for (const m of src.matchAll(/cmd in \(([^)]+)\)/g)) {
+    for (const q of m[1].matchAll(/"([a-z][a-z0-9-]+)"/g)) cmds.add(q[1]);
+  }
+  assert.ok(cmds.size >= 15, `bóc được ${cmds.size} lệnh — parser không rỗng`);
+  const missing = [...cmds].filter((c) => !text.includes(`stock_openapi_gw.py ${c}`)).sort();
+  assert.deepEqual(missing, [], `client có nhưng guide không nhắc: ${missing.join(', ')} — agent sẽ không biết lệnh tồn tại`);
+});
