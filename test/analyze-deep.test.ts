@@ -583,3 +583,70 @@ test('giá đi ngang: không phân kỳ khối lượng-giá nào bắn ra', () 
   assert.equal(a.riskFlags.filter((f) => f.includes('thiếu lực tham gia')).length, 0);
   assert.equal(a.dataNotes.filter((n) => n.includes('lực bán yếu') || n.includes('dòng tiền thật')).length, 0);
 });
+
+// ── Portfolio scan: điểm theo tỷ trọng + so thị trường ──
+
+function scanFixture() {
+  const strongBars = Array.from({ length: 120 }, (_, i) => 100 + i * 0.4)
+    .map((close) => ({ open: close, high: close * 1.01, low: close * 0.99, close, volume: 5000 }));
+  const weakBars = Array.from({ length: 120 }, (_, i) => 150 - i * 0.4)
+    .map((close) => ({ open: close, high: close * 1.01, low: close * 0.99, close, volume: 5000 }));
+  return { strongBars, weakBars };
+}
+
+test('weightedScore: điểm danh mục theo tỷ trọng — tiền ở mã mạnh thì điểm dương', async () => {
+  const { scanPortfolio } = await import('../src/analyze/index.ts');
+  const { strongBars, weakBars } = scanFixture();
+  const strongA = analyzeStock('STRONG', chartOf(strongBars), null)!;
+  const weakA = analyzeStock('WEAK', chartOf(weakBars), null)!;
+  // 90% tiền ở mã mạnh, 10% mã yếu
+  const balance = {
+    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 },
+    holdings: [
+      { code: 'STRONG', name: 'X', qty: 9, sellableQty: 9, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 90, profit: 0, profitRate: 0 },
+      { code: 'WEAK', name: 'Y', qty: 1, sellableQty: 1, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 10, profit: 0, profitRate: 0 },
+    ],
+    warnings: [], truncated: false,
+  };
+  const scan = scanPortfolio(balance as never, new Map([['STRONG', strongA], ['WEAK', weakA]]));
+  assert.ok(scan.weightedScore !== null, 'có điểm danh mục');
+  // kỳ vọng gần điểm mã mạnh vì 90% tỷ trọng
+  const expected = (strongA.score * 90 + weakA.score * 10) / 100;
+  assert.ok(Math.abs(scan.weightedScore! - Math.round(expected)) <= 1, `weighted ${scan.weightedScore} vs kỳ vọng ${Math.round(expected)}`);
+});
+
+test('weightedScore null khi không mã nào chấm được', async () => {
+  const { scanPortfolio } = await import('../src/analyze/index.ts');
+  const balance = {
+    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 },
+    holdings: [{ code: 'ONLY', name: 'X', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 100, profit: 0, profitRate: 0 }],
+    warnings: [], truncated: false,
+  };
+  const scan = scanPortfolio(balance as never, new Map([['ONLY', null]]));
+  assert.equal(scan.weightedScore, null);
+});
+
+test('marketComparison: đếm vị thế yếu hơn VNINDEX, cờ danh mục bị bỏ lại', async () => {
+  const { scanPortfolio } = await import('../src/analyze/index.ts');
+  // dựng analysis giả có relativeToIndex verdict — chỉ cần trường scan đọc
+  const mkAnalysis = (verdict: string) => ({ relativeToIndex: { verdict }, riskFlags: [], score: 0, label: 'trung tính' }) as never;
+  const balance = {
+    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 },
+    holdings: [
+      { code: 'A', name: 'a', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 40, profit: 0, profitRate: 0 },
+      { code: 'B', name: 'b', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 35, profit: 0, profitRate: 0 },
+      { code: 'C', name: 'c', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 25, profit: 0, profitRate: 0 },
+    ],
+    warnings: [], truncated: false,
+  };
+  const scan = scanPortfolio(balance as never, new Map([
+    ['A', mkAnalysis('yếu hơn thị trường')],
+    ['B', mkAnalysis('yếu hơn thị trường')],
+    ['C', mkAnalysis('mạnh hơn thị trường')],
+  ]));
+  assert.equal(scan.marketComparison.weaker, 2);
+  assert.equal(scan.marketComparison.stronger, 1);
+  const flag = scan.portfolioFlags.find((f) => f.includes('bị bỏ lại'));
+  assert.ok(flag, `2/3 yếu hơn thị trường phải thành cờ: ${scan.portfolioFlags.join(' | ')}`);
+  assert.match(flag, /2\/3 vị thế/);
+});

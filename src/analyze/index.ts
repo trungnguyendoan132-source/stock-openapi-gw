@@ -376,6 +376,11 @@ export interface PortfolioScan {
   totals: BalanceResult['totals'];
   /** Tỉ trọng tiền mặt/tài sản nếu ước được (%) */
   cashWeightPct: number | null;
+  /** Điểm tín hiệu danh mục theo TỶ TRỌNG (bình quân gia quyền score của các mã có đủ dữ liệu).
+   * Trả lời "tiền đang nằm ở mã tín hiệu tốt hay xấu" — null khi không có mã nào chấm được. */
+  weightedScore: number | null;
+  /** So với thị trường: bao nhiêu vị thế mạnh/yếu hơn VNINDEX (chỉ đếm mã có dữ liệu tương đối) */
+  marketComparison: { stronger: number; weaker: number; inline: number; noData: number };
   positionsWithoutData: string[];
   disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định';
 }
@@ -427,11 +432,44 @@ export function scanPortfolio(balance: BalanceResult, scores: ReadonlyMap<string
     else if (cashWeightPct < 10) flags.push(`tiền mặt chỉ còn ${cashWeightPct.toFixed(0)}% tài sản — gần full margin/full cổ, không còn dư địa mua khi thị trường chỉnh`);
   }
 
+  // Điểm danh mục theo tỷ trọng — tiền nằm ở mã tín hiệu tốt hay xấu
+  let weightedScore: number | null = null;
+  {
+    let num = 0;
+    let den = 0;
+    for (const pos of positions) {
+      if (pos.score !== null && pos.weightPct !== null) {
+        num += pos.score * pos.weightPct;
+        den += pos.weightPct;
+      }
+    }
+    if (den > 0) {
+      weightedScore = Math.round(num / den);
+      if (weightedScore <= -20) flags.push(`điểm danh mục theo tỷ trọng ${weightedScore} — phần lớn tiền đang nằm ở mã tín hiệu XẤU, cân nhắc cơ cấu lại`);
+      else if (weightedScore >= 20) flags.push(`điểm danh mục theo tỷ trọng +${weightedScore} — phần lớn tiền đang ở mã tín hiệu tốt`);
+    }
+  }
+  // So với thị trường: đếm vị thế mạnh/yếu hơn VNINDEX
+  const marketComparison = { stronger: 0, weaker: 0, inline: 0, noData: 0 };
+  for (const h of balance.holdings) {
+    const verdict = scores.get(h.code)?.relativeToIndex?.verdict;
+    if (verdict === 'mạnh hơn thị trường') marketComparison.stronger++;
+    else if (verdict === 'yếu hơn thị trường') marketComparison.weaker++;
+    else if (verdict === 'ngang thị trường') marketComparison.inline++;
+    else marketComparison.noData++;
+  }
+  const compared = marketComparison.stronger + marketComparison.weaker + marketComparison.inline;
+  if (compared >= 2 && marketComparison.weaker > compared / 2) {
+    flags.push(`${marketComparison.weaker}/${compared} vị thế YẾU HƠN VNINDEX — danh mục đang bị bỏ lại phía sau thị trường, xem lại từng mã yếu`);
+  }
+
   return {
     positions,
     portfolioFlags: flags,
     totals: balance.totals,
     cashWeightPct,
+    weightedScore,
+    marketComparison,
     positionsWithoutData: noData,
     disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định',
   };
