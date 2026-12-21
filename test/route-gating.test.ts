@@ -189,8 +189,8 @@ test('mọi route POST đều đánh dấu order hoặc read, và không route r
 
 test('mọi route loại lệnh trả preview khi không confirm: không gửi không ghi', async () => {
   const { send, fake, orderLog } = setup((k) => k);
-  // Preview bán kiểm sellable qua positions: cần fixture HPG bán được đủ 100
-  fake.stub(`/accounts/${FAKE_ACCOUNT}/positions`, { body: { positions: [{ symbol: 'HPG', accumulateQuantity: 100, tradeQuantity: 100, openQuantity: 0 }] } });
+  // Preview kiểm sức mua/bán qua ppse: cần fixture đủ cho qty 100
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 100000, qmaxSell: 100, pp0Buy: 999000000, price: 25000 } });
   const orders = TABLE.filter((row) => row.kind === 'order');
   assert.equal(orders.length, 4, 'buy, sell, cancel, modify');
   for (const row of orders) {

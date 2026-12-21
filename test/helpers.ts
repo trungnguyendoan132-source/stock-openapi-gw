@@ -144,6 +144,8 @@ export function seedOrderPipeline(fake: FakeDnse, opts: { account?: string; orde
   const symbol = opts.symbol ?? 'HPG';
   fake.stub(`/price/${symbol}/secdef`, { body: vnSecdef(25) });
   fake.stub(`/accounts/${acc}/loan-packages`, { body: VN_LOAN_PACKAGES });
+  // ppse: sức mua rộng, sức bán đúng 100 cp của fixture positions
+  fake.stub(`/accounts/${acc}/ppse`, { body: { qmaxBuy: 100000, qmaxSell: 100, pp0Buy: 999_000_000, price: 25000 } });
   fake.stub('/registration/trading-token', { body: { 'trading-token': 'tt-test-trading-token' } });
   // Tiền + vị thế: balance/cash dùng được ngay
   fake.stub(`/accounts/${acc}/balances`, { body: { stock: { totalCash: 50_000_000, availableCash: 45_000_000, receivableCash: 0, withdrawableCash: 45_000_000, totalDebt: 0 } } });

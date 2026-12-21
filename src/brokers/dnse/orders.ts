@@ -137,31 +137,32 @@ export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, number | null
  * Kiểm tra lệnh sớm cho bước xem trước (Ops.validateOrder): quy tắc sàn/lô, bước giá, biên trần/sàn.
  * Trả biên đọc được từ secdef để xem trước hiển thị; secdef lỗi thì null — không chặn xem trước vì lỗi mạng.
  */
-/** Vị thế bán được của mã (positions, best-effort). Lỗi mạng thì null — không chặn xem trước */
-async function sellableOf(ctx: Ctx, symbol: string): Promise<number | null> {
+/**
+ * Sức mua/bán tối đa theo ppse của DNSE (qmaxBuy/qmaxSell — đã trừ lệnh treo, T+2, margin theo gói vay).
+ * best-effort: lỗi mạng/gói vay thì null — không chặn xem trước, DNSE kiểm cuối khi đặt.
+ * Lệnh không giá: mua kiểm ở giá trần (worst case — DNSE cũng phong tỏa sức mua theo trần cho lệnh thị giá).
+ */
+async function ppseOf(ctx: Ctx, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>, symbol: string, price: number): Promise<{ qmaxBuy: number | null; qmaxSell: number | null; ppBuy: number | null } | null> {
   try {
     const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
-    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/accounts/${acc}/positions`, query: { marketType: MARKET } });
-    const list = Array.isArray((r as Record<string, unknown>)?.positions) ? ((r as Record<string, unknown>).positions as unknown[]) : Array.isArray(r) ? (r as unknown[]) : [];
-    for (const raw of list) {
-      const row = asRow(raw);
-      if ((str(row.symbol) ?? '').toUpperCase() === symbol) return numOf(row, 'tradeQuantity', 'sellableQuantity', 'availableQuantity');
-    }
-    return 0; // mã không có trong vị thế — không có gì để bán
+    const loanPackageId = await loanPicker(ctx, symbol);
+    if (loanPackageId === null) return null;
+    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+      method: 'GET', path: `/accounts/${acc}/ppse`,
+      query: { marketType: MARKET, symbol, price: String(price), loanPackageId: String(loanPackageId) },
+    });
+    const row = asRow(r);
+    return { qmaxBuy: numOf(row, 'qmaxBuy', 'qMaxBuy'), qmaxSell: numOf(row, 'qmaxSell', 'qMaxSell'), ppBuy: numOf(row, 'pp0Buy', 'ppBuy', 'purchasingPower') };
   } catch {
     return null;
   }
 }
 
-export async function validateDnseOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput): Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null> {
+export async function validateDnseOrder(
+  ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>,
+): Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
-  if (side === 'sell') {
-    const sellable = await sellableOf(ctx, order.code);
-    if (sellable !== null && order.qty > sellable) {
-      throw new InputError(`Bán ${order.qty} cp ${order.code} nhưng chỉ có ${sellable} cp bán được ngay — phần còn lại có thể đang chờ về (T+2) hoặc đang treo bán. Giảm qty xuống tối đa ${sellable}. Không gửi lệnh.`);
-    }
-  }
   let band: { ceiling: number | null; floor: number | null; reference: number | null } | null = null;
   if (order.type === 'limit' && isPrice(order.price)) {
     band = await priceBand(ctx, order.code);
@@ -170,11 +171,26 @@ export async function validateDnseOrder(ctx: Ctx, side: 'buy' | 'sell', order: O
     }
     const tickErr = tickViolation(order.code, order.price!);
     if (tickErr) throw new InputError(tickErr);
-    return band;
+  } else {
+    // Lệnh không giá vẫn tra biên cho agent tham khảo (best-effort)
+    const raw = await priceBand(ctx, order.code);
+    if (raw.ceiling !== null || raw.floor !== null) band = raw;
   }
-  // Lệnh không giá vẫn tra biên cho agent tham khảo (best-effort)
-  const raw = await priceBand(ctx, order.code);
-  if (raw.ceiling !== null || raw.floor !== null) band = raw;
+
+  // Kiểm sức mua/bán bằng ppse của DNSE (best-effort): mua ở giá lệnh hoặc giá trần (lệnh không giá), bán thì qmaxSell
+  const checkPrice = order.price ?? band?.ceiling ?? band?.reference ?? null;
+  if (checkPrice !== null) {
+    const pp = await ppseOf(ctx, loanPicker, order.code, checkPrice);
+    if (pp !== null) {
+      if (side === 'sell' && pp.qmaxSell !== null && order.qty > pp.qmaxSell) {
+        throw new InputError(`Bán ${order.qty} cp ${order.code} nhưng chỉ bán được tối đa ${pp.qmaxSell} cp — phần còn lại đang chờ về (T+2) hoặc đã treo ở lệnh bán khác. Giảm qty xuống tối đa ${pp.qmaxSell}. Không gửi lệnh.`);
+      }
+      if (side === 'buy' && pp.qmaxBuy !== null && order.qty > pp.qmaxBuy) {
+        const atPrice = order.price ?? band?.ceiling;
+        throw new InputError(`Mua ${order.qty} cp ${order.code} vượt sức mua: tối đa ${pp.qmaxBuy} cp ở giá ${atPrice?.toLocaleString('vi-VN')}đ${pp.ppBuy !== null ? ` (sức mua ~${pp.ppBuy.toLocaleString('vi-VN')}đ)` : ''}. Giảm qty hoặc nạp thêm tiền. Không gửi lệnh.`);
+      }
+    }
+  }
   return band;
 }
 
