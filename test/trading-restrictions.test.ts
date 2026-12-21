@@ -92,3 +92,21 @@ test('preview lệnh nổi bật tradingRestrictions khi mã bị hạn chế �
   assert.ok(Array.isArray(body.tradingRestrictions), 'key nổi bật tồn tại');
   assert.match(body.tradingRestrictions[0], /HALT/);
 });
+
+test('finalTradeDate → cảnh báo sắp hủy niêm yết nghiêm trọng nhất', async () => {
+  const { get, fake } = setup();
+  fake.stub('/price/HPG/secdef', {
+    body: [{ boardId: 'G1', marketId: 'STO', ceilingPrice: 26.7, floorPrice: 23.2, basicPrice: 25, securityStatus: 'NO_HALT', symbolAdminStatusCode: 'NRM', symbolTradingMethodStatusCode: 'NRM', symbolTradingSanctionStatusCode: 'NRM', finalTradeDate: '2026-10-15' }],
+  });
+  const body: any = await (await get('/api/stocks/HPG')).json();
+  const hit = body.tradingRestrictions.find((n: string) => n.includes('HỦY NIÊM YẾT'));
+  assert.ok(hit, 'phải có cảnh báo hủy niêm yết: ' + JSON.stringify(body.tradingRestrictions));
+  assert.ok(hit.includes('2026-10-15'), 'kèm ngày cụ thể');
+  assert.ok(hit.includes('khẩn cấp'), 'nhấn mạnh mức khẩn cấp cho người nắm giữ');
+});
+
+test('finalTradeDate null → không cảnh báo', async () => {
+  const { get } = setup();
+  const body: any = await (await get('/api/stocks/HPG')).json();
+  assert.equal(body.tradingRestrictions.filter((n: string) => n.includes('HỦY NIÊM YẾT')).length, 0);
+});

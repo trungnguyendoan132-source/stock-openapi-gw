@@ -58,6 +58,7 @@ async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | 
         adminStatus: str(row.symbolAdminStatusCode),
         methodStatus: str(row.symbolTradingMethodStatusCode),
         sanctionStatus: str(row.symbolTradingSanctionStatusCode),
+        finalTradeDate: str(row.finalTradeDate),
       }, symbol),
     };
   } catch {

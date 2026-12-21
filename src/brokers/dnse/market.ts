@@ -82,6 +82,8 @@ export interface Secdef {
   adminStatus: string | null;
   methodStatus: string | null;
   sanctionStatus: string | null;
+  /** Ngày giao dịch cuối cùng trước hủy niêm yết — null là bình thường, CÓ giá trị là mã sắp bị hủy niêm yết */
+  finalTradeDate: string | null;
   listingDate: string | null;
   raw: Record<string, unknown>;
 }
@@ -91,8 +93,11 @@ export interface Secdef {
  * NRM/NO_HALT là trạng thái chuẩn; MỌI giá trị khác đều là dấu hiệu mã đang bị hạn chế/đình chỉ/cảnh cáo.
  * Không bịa mapping chi tiết vì DNSE không công bố từ điển mã — trả mã nguyên văn cho agent tra cứu.
  */
-export function tradingRestrictions(sec: { status: string | null; adminStatus: string | null; methodStatus: string | null; sanctionStatus: string | null }, code: string): string[] {
+export function tradingRestrictions(sec: { status: string | null; adminStatus: string | null; methodStatus: string | null; sanctionStatus: string | null; finalTradeDate?: string | null }, code: string): string[] {
   const notes: string[] = [];
+  if (sec.finalTradeDate) {
+    notes.push(`${code} có ngày giao dịch cuối cùng ${sec.finalTradeDate} — mã SẮP BỊ HỦY NIÊM YẾT: sau ngày đó cổ phiếu không giao dịch được trên sàn nữa, thanh khoản gần như mất hết. Tuyệt đối cân nhắc kỹ trước khi mua, và nếu đang nắm giữ thì đây là việc khẩn cấp cấp danh mục`);
+  }
   if (sec.status !== null && sec.status !== 'NO_HALT') {
     notes.push(`${code} có securityStatus=${sec.status} (khác NO_HALT) — mã có thể đang bị đình chỉ/tạm ngưng giao dịch: lệnh đặt vào sẽ không khớp hoặc bị sàn từ chối, tiền kẹt chờ. Kiểm tra thông tin trên sàn trước khi giao dịch`);
   }
@@ -122,6 +127,7 @@ export async function secdef(ctx: MarketCtx, symbol: string): Promise<Secdef> {
     adminStatus: str(row.symbolAdminStatusCode),
     methodStatus: str(row.symbolTradingMethodStatusCode),
     sanctionStatus: str(row.symbolTradingSanctionStatusCode),
+    finalTradeDate: str(row.finalTradeDate),
     listingDate: str(row.listingDate),
     raw: row,
   };
