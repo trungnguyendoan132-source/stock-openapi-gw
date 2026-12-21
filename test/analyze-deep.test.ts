@@ -601,7 +601,7 @@ test('weightedScore: điểm danh mục theo tỷ trọng — tiền ở mã m�
   const weakA = analyzeStock('WEAK', chartOf(weakBars), null)!;
   // 90% tiền ở mã mạnh, 10% mã yếu
   const balance = {
-    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 },
+    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 , debt: null, cash: null },
     holdings: [
       { code: 'STRONG', name: 'X', qty: 9, sellableQty: 9, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 90, profit: 0, profitRate: 0 },
       { code: 'WEAK', name: 'Y', qty: 1, sellableQty: 1, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 10, profit: 0, profitRate: 0 },
@@ -618,7 +618,7 @@ test('weightedScore: điểm danh mục theo tỷ trọng — tiền ở mã m�
 test('weightedScore null khi không mã nào chấm được', async () => {
   const { scanPortfolio } = await import('../src/analyze/index.ts');
   const balance = {
-    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 },
+    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 , debt: null, cash: null },
     holdings: [{ code: 'ONLY', name: 'X', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 100, profit: 0, profitRate: 0 }],
     warnings: [], truncated: false,
   };
@@ -631,7 +631,7 @@ test('marketComparison: đếm vị thế yếu hơn VNINDEX, cờ danh mục b�
   // dựng analysis giả có relativeToIndex verdict — chỉ cần trường scan đọc
   const mkAnalysis = (verdict: string) => ({ relativeToIndex: { verdict }, riskFlags: [], score: 0, label: 'trung tính' }) as never;
   const balance = {
-    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 },
+    totals: { purchase: 100, evaluation: 100, profit: 0, profitRate: 0, estimatedAssets: 110 , debt: null, cash: null },
     holdings: [
       { code: 'A', name: 'a', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 40, profit: 0, profitRate: 0 },
       { code: 'B', name: 'b', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount: 35, profit: 0, profitRate: 0 },
@@ -649,6 +649,50 @@ test('marketComparison: đếm vị thế yếu hơn VNINDEX, cờ danh mục b�
   const flag = scan.portfolioFlags.find((f) => f.includes('bị bỏ lại'));
   assert.ok(flag, `2/3 yếu hơn thị trường phải thành cờ: ${scan.portfolioFlags.join(' | ')}`);
   assert.match(flag, /2\/3 vị thế/);
+});
+
+function marginFixture(debt: number | null, cash: number | null, evalAmount: number) {
+  return {
+    totals: { purchase: evalAmount, evaluation: evalAmount, profit: 0, profitRate: 0, estimatedAssets: (cash ?? 0) + evalAmount, debt, cash },
+    holdings: [{ code: 'A', name: 'a', qty: 100, sellableQty: 100, awaitingQty: 0, avgPrice: 1, breakEvenPrice: 1, price: 1, evalAmount, profit: 0, profitRate: 0 }],
+    warnings: [], truncated: false,
+  };
+}
+
+test('marginHealth: không vay margin (debt 0/null) thì null — đa số tài khoản', async () => {
+  const { scanPortfolio } = await import('../src/analyze/index.ts');
+  assert.equal(scanPortfolio(marginFixture(null, 50_000_000, 100_000_000) as never, new Map()).marginHealth, null);
+  assert.equal(scanPortfolio(marginFixture(0, 50_000_000, 100_000_000) as never, new Map()).marginHealth, null);
+});
+
+test('marginHealth: tỷ lệ an toàn thì riskLevel bình thường, không cờ cảnh báo', async () => {
+  const { scanPortfolio } = await import('../src/analyze/index.ts');
+  // tài sản 150tr (50 tiền + 100 cổ), nợ 30tr → equity ratio (150-30)/150 = 80%
+  const scan = scanPortfolio(marginFixture(30_000_000, 50_000_000, 100_000_000) as never, new Map());
+  assert.equal(scan.marginHealth!.estimatedEquityRatioPct, 80);
+  assert.equal(scan.marginHealth!.riskLevel, 'bình thường');
+  assert.ok(!scan.portfolioFlags.some((f) => f.includes('CALL MARGIN')), 'không cờ khi an toàn');
+  assert.match(scan.marginHealth!.note, /ước tính THÔ/);
+});
+
+test('marginHealth: sát ngưỡng 40% thì cờ SÁT CALL MARGIN khẩn — force sell không theo ý user', async () => {
+  const { scanPortfolio } = await import('../src/analyze/index.ts');
+  // tài sản 100tr (10 + 90), nợ 58tr → ratio (100-58)/100 = 42% < 45%
+  const scan = scanPortfolio(marginFixture(58_000_000, 10_000_000, 90_000_000) as never, new Map());
+  assert.equal(scan.marginHealth!.estimatedEquityRatioPct, 42);
+  assert.equal(scan.marginHealth!.riskLevel, 'SÁT CALL MARGIN');
+  const flag = scan.portfolioFlags.find((f) => f.includes('SÁT ngưỡng call margin'));
+  assert.ok(flag, `phải có cờ khẩn: ${scan.portfolioFlags.join(' | ')}`);
+  assert.match(flag!, /force sell/);
+});
+
+test('marginHealth: vùng đệm 45-55% thì theo dõi — một phiên giảm mạnh là nguy hiểm', async () => {
+  const { scanPortfolio } = await import('../src/analyze/index.ts');
+  // tài sản 100tr, nợ 50tr → 50% — vùng theo dõi
+  const scan = scanPortfolio(marginFixture(50_000_000, 20_000_000, 80_000_000) as never, new Map());
+  assert.equal(scan.marginHealth!.estimatedEquityRatioPct, 50);
+  assert.equal(scan.marginHealth!.riskLevel, 'theo dõi');
+  assert.ok(scan.portfolioFlags.some((f) => f.includes('còn đệm trước call margin')), 'cờ theo dõi nhẹ');
 });
 
 // ── Beta + tương quan vs VNINDEX ─────────────────────

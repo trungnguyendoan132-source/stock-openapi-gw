@@ -489,6 +489,16 @@ export interface PortfolioScan {
   /** So với thị trường: bao nhiêu vị thế mạnh/yếu hơn VNINDEX (chỉ đếm mã có dữ liệu tương đối) */
   marketComparison: { stronger: number; weaker: number; inline: number; noData: number };
   positionsWithoutData: string[];
+  /** Sức khỏe margin cấp tài khoản — chỉ có khi đang dư nợ (debt > 0) và đủ dữ liệu.
+   * null khi không vay margin (đa số) hoặc thiếu số liệu balances. */
+  marginHealth: {
+    debt: number;
+    totalAssets: number;
+    /** Tỷ lệ tài sản ròng/tổng tài sản ước tính (%) — THÔ, không kể chiết khấu tài sản đảm bảo */
+    estimatedEquityRatioPct: number;
+    riskLevel: 'bình thường' | 'theo dõi' | 'SÁT CALL MARGIN';
+    note: string;
+  } | null;
   disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định';
 }
 
@@ -587,6 +597,35 @@ export function scanPortfolio(
     flags.push(`${marketComparison.weaker}/${compared} vị thế YẾU HƠN chỉ số chuẩn sàn nhà — danh mục đang bị bỏ lại phía sau thị trường, xem lại từng mã yếu`);
   }
 
+  // Sức khỏe margin cấp tài khoản: tỷ lệ tài sản ròng/tổng tài sản. Call margin là sự kiện mất tiền
+  // nghiêm trọng nhất của margin trader — force sell bán giải chấp không theo ý user, thường đúng đáy.
+  // Ước tính THÔ: tỷ lệ thật của DNSE chiết khấu tài sản đảm bảo theo từng mã (haircut) nên THẤP Hơn
+  // con số ở đây — ngưỡng cảnh báo phải có đệm an toàn trên maintenanceRate chuẩn 40%.
+  let marginHealth: PortfolioScan['marginHealth'] = null;
+  {
+    const debt = balance.totals.debt;
+    const cashBal = balance.totals.cash;
+    if (debt !== null && debt !== undefined && debt > 0 && cashBal !== null && cashBal !== undefined) {
+      const totalAssets = cashBal + totalEval;
+      if (totalAssets > 0) {
+        const ratioPct = Math.round(((totalAssets - debt) / totalAssets) * 1000) / 10;
+        const riskLevel = ratioPct < 45 ? 'SÁT CALL MARGIN' : ratioPct < 55 ? 'theo dõi' : 'bình thường';
+        marginHealth = {
+          debt,
+          totalAssets,
+          estimatedEquityRatioPct: ratioPct,
+          riskLevel,
+          note: 'ước tính THÔ không kể chiết khấu tài sản đảm bảo theo từng mã — tỷ lệ ký quỹ THẬT trên app DNSE thường thấp hơn con số này. Ngưỡng call margin chuẩn là 40% (maintenanceRate trong packages): dưới 45% là vùng nguy hiểm, dưới 55% nên theo dõi sát. Kiểm chính xác trên app DNSE trước quyết định margin',
+        };
+        if (riskLevel === 'SÁT CALL MARGIN') {
+          flags.push(`[margin] tỷ lệ tài sản ròng ước tính chỉ còn ~${ratioPct}% — SÁT ngưỡng call margin 40%: sàn có thể force sell bán giải chấp BẤT KỲ LÚC NÀO khi thị trường giảm thêm. Cần nạp tiền hoặc bán bớt vị thế NGAY, không chờ giá hồi`);
+        } else if (riskLevel === 'theo dõi') {
+          flags.push(`[margin] tỷ lệ tài sản ròng ước tính ~${ratioPct}% — còn đệm trước call margin nhưng không nhiều: một phiên giảm mạnh của danh mục là có thể chạm vùng nguy hiểm`);
+        }
+      }
+    }
+  }
+
   return {
     positions,
     portfolioFlags: flags,
@@ -595,6 +634,7 @@ export function scanPortfolio(
     weightedScore,
     marketComparison,
     positionsWithoutData: noData,
+    marginHealth,
     disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định',
   };
 }

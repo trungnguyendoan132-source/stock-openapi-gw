@@ -146,6 +146,8 @@ export async function balance(ctx: Ctx): Promise<BalanceResult> {
       profit: profit || null,
       profitRate: purchase ? Math.round((profit / purchase) * 10000) / 100 : null,
       estimatedAssets: totalCash !== null ? totalCash + evaluation : null,
+      debt: numOf(bal, 'totalDebt', 'debt'),
+      cash: totalCash,
     },
     holdings,
     warnings: holdings

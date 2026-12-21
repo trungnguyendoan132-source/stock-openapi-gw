@@ -342,7 +342,7 @@ test('analyzeMarket: phân kỳ độ rộng là cờ quan trọng', () => {
 
 test('scanPortfolio: full margin và danh mục một mã là cờ cấp danh mục', () => {
   const balance = {
-    totals: { purchase: 25_000_000, evaluation: 25_000_000, profit: 0, profitRate: 0, estimatedAssets: 26_000_000 },
+    totals: { purchase: 25_000_000, evaluation: 25_000_000, profit: 0, profitRate: 0, estimatedAssets: 26_000_000 , debt: null, cash: null },
     holdings: [{ code: 'HPG', name: 'Hòa Phát', qty: 1000, sellableQty: 1000, awaitingQty: 0, avgPrice: 25000, breakEvenPrice: 25150, price: 25000, evalAmount: 25_000_000, profit: 0, profitRate: 0 }],
     warnings: [],
     truncated: false,

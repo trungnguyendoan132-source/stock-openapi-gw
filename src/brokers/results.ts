@@ -163,6 +163,10 @@ export interface BalanceTotals {
   profitRate: number | null;
   /** Tài sản ròng ước tính (tiền + cổ phiếu quy đổi) */
   estimatedAssets: number | null;
+  /** Tổng nợ margin của tiểu khoản (đồng) — null khi DNSE không trả */
+  debt: number | null;
+  /** Tổng tiền (mặt + lãi gửi + chờ về) theo balances của DNSE (đồng) */
+  cash: number | null;
 }
 
 /** Một mã trong danh mục. Tiền đồng, profitRate là % */
