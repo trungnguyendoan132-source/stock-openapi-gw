@@ -293,6 +293,7 @@ QUAN TRỌNG về sửa lệnh (modify): DNSE sửa theo cơ chế HỦY-THAY (c
 - qty là số lượng lệnh MỚI — thường là remainingQty của lệnh cũ (xem orders/order-status). remainingQty null thì kiểm lại order-status, vẫn null thì đừng sửa — hỏi user hủy rồi đặt mới.
 - Sau khi sửa: tra cứu/hủy tiếp theo dùng orderNo MỚI. Kiểm lệnh gốc đã thay chưa bằng order-status mã lệnh GỐC (sẽ là "replaced").
 - Chỉ lệnh chưa khớp phần nào mới sửa được — lệnh đã khớp một phần bị DNSE từ chối: hủy phần còn lại rồi đặt mới.
+- KHÔNG hủy/sửa được trong phiên khớp định kỳ: ATO 9:00-9:15 (HOSE) và ATC 14:30-14:45 (HOSE+HNX) — server trung gian chặn sớm theo trạng thái phiên live của sàn, thử lại sau khi hết phiên. UPCOM khớp liên tục cả ngày nên không giới hạn.
 - Sửa lệnh MUA được server trung gian kiểm sức mua trước như đặt lệnh mới: vì sửa = hủy+đặt lại nên TOÀN BỘ qty mới phải nằm trong qmaxBuy của ppse ở giá mới — không được tính phần lệnh cũ đang treo. Sửa lệnh bán không kiểm (không chiếm tiền mặt).
 
 ### Bảng tính năng (me.features)

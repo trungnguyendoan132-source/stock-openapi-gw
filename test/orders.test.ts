@@ -395,6 +395,58 @@ test('giá LO ngoài biên trần/sàn bị chặn trước khi gửi, thông đ
   assert.equal(ok.status, 200);
 });
 
+// ── Chặn hủy/sửa trong phiên khớp định kỳ (quy tắc sàn) ──
+
+test('hủy lệnh HOSE bị chặn khi sàn đang phiên ATC — thông điệp chỉ rõ khung giờ', async () => {
+  resetLiveSessionCache();
+  const { post, otp, fake } = setup();
+  await otp();
+  stubTradingSession(fake, '30');
+  fake.stub(`${ORDERS}/777`, { body: vnOrderRow('777', 'HPG', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 }) });
+  const r = await post('/api/orders/cancel', { orderNo: '777', code: 'HPG', confirm: true });
+  assert.equal(r.status, 400);
+  const body = await r.json() as { error: string };
+  assert.match(body.error, /phiên khớp định kỳ ATC/);
+  assert.match(body.error, /14:30-14:45/);
+  assert.ok(!fake.calls.some((c) => c.method === 'DELETE'), 'DELETE hủy không tới DNSE');
+});
+
+test('sửa lệnh HOSE bị chặn trong phiên ATO; lệnh HNX thì không (HNX không có ATO)', async () => {
+  resetLiveSessionCache();
+  const { post, otp, fake } = setup();
+  await otp();
+  stubTradingSession(fake, '10');
+  fake.stub(`${ORDERS}/777`, { body: vnOrderRow('777', 'HPG', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 }) });
+  const r = await post('/api/orders/modify', { orderNo: '777', code: 'HPG', qty: 100, price: 25000, confirm: true });
+  assert.equal(r.status, 400, 'HPG (HOSE) sửa trong ATO bị chặn');
+  assert.match((await r.json() as { error: string }).error, /Chờ hết phiên ATO/);
+  // mã HNX: phiên ATO không tồn tại trên HNX nên không chặn — qua được tới bước validate tiếp theo
+  fake.stub(`${ORDERS}/778`, { body: vnOrderRow('778', 'SHS', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 }) });
+  const r2 = await post('/api/orders/modify', { orderNo: '778', code: 'SHS', qty: 100, price: 15000, confirm: true });
+  assert.equal(r2.status, 200, `SHS (HNX) không bị chặn trong ATO: ${JSON.stringify(await r2.json())}`);
+});
+
+test('hủy lệnh UPCOM không bị chặn trong phiên định kỳ (UPCOM khớp liên tục cả ngày)', async () => {
+  resetLiveSessionCache();
+  const { post, otp, fake } = setup();
+  await otp();
+  stubTradingSession(fake, '30');
+  // tìm một mã UPCOM trong listing fixture
+  fake.stub(`${ORDERS}/779`, { body: vnOrderRow('779', 'A32', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 }) });
+  const r = await post('/api/orders/cancel', { orderNo: '779', code: 'A32', confirm: true });
+  assert.equal(r.status, 200, JSON.stringify(await r.json()));
+});
+
+test('phiên liên tục (sessionId 40) thì hủy/sửa bình thường', async () => {
+  resetLiveSessionCache();
+  const { post, otp, fake } = setup();
+  await otp();
+  stubTradingSession(fake, '40');
+  fake.stub(`${ORDERS}/780`, { body: vnOrderRow('780', 'HPG', { orderStatus: 'pendingNew', fillQuantity: 0, leaveQuantity: 100 }) });
+  const r = await post('/api/orders/cancel', { orderNo: '780', code: 'HPG', confirm: true });
+  assert.equal(r.status, 200, JSON.stringify(await r.json()));
+});
+
 // ── Trading token bắt buộc ───────────────────────────
 
 test('thiếu trading token (chưa OTP) thì lệnh không gửi, thông điệp hướng dẫn OTP', async () => {

@@ -365,6 +365,29 @@ export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown, lo
   if (t.status === 'filled' || t.status === 'canceled' || t.status === 'rejected' || t.remainingQty === 0) {
     throw new InputError(`Lệnh ${orderNo} đã kết thúc (trạng thái ${t.brokerStatus ?? t.status}) nên không ${word} được. Chưa gửi gì.`);
   }
+
+  // Sàn không nhận hủy/sửa trong phiên khớp định kỳ: HOSE cả ATO (9:00-9:15) lẫn ATC (14:30-14:45),
+  // HNX chỉ có ATC — DNSE sẽ từ chối với lỗi khó hiểu nên ta chặn sớm với thông điệp rõ.
+  // UPCOM khớp liên tục cả ngày không có phiên định kỳ nên loại trừ.
+  // Chặn CHỈ KHI sàn tự xác nhận qua trading-session live (10=ATO, 30=ATC) — không đoán theo đồng hồ server.
+  {
+    const listed = searchListing(code);
+    const auctionFree = listed?.exchange === 'UPCOM';
+    if (!auctionFree) {
+      let live: Awaited<ReturnType<typeof liveSession>> = null;
+      try {
+        live = await liveSession(ctx);
+      } catch {
+        live = null;
+      }
+      const phase = live?.sessionId === '10' ? 'ATO' : live?.sessionId === '30' ? 'ATC' : null;
+      // HNX không có phiên ATO mở cửa — chỉ chặn ATC với mã HNX
+      const applies = phase === 'ATC' || (phase === 'ATO' && listed?.exchange !== 'HNX');
+      if (phase !== null && applies) {
+        throw new InputError(`Không ${word} được trong phiên khớp định kỳ ${phase} — sàn từ chối mọi thao tác hủy/sửa trong khung này (ATO 9:00-9:15, ATC 14:30-14:45). Chờ hết phiên ${phase} rồi ${word} lại. Chưa gửi gì.`);
+      }
+    }
+  }
   if (action === 'cancel' && qty > 0 && t.remainingQty !== null && qty < t.remainingQty) {
     throw new InputError(`DNSE hủy toàn bộ khối lượng còn lại của lệnh (còn ${t.remainingQty} cp). Bỏ qty hoặc để 0. Chưa gửi gì.`);
   }
