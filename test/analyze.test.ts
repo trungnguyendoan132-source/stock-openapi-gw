@@ -356,3 +356,68 @@ test('scanPortfolio: full margin và danh mục một mã là cờ cấp danh m�
 void combinedKey;
 void vnSecdef;
 void FAKE_API_KEY;
+
+// ── Intraday context trong route analyze ─────────────
+
+/** Nến phút 15' của sáng hôm nay giờ VN — timestamps thật quanh thời điểm chạy test */
+function minuteUdfToday(): { t: number[]; o: number[]; h: number[]; l: number[]; c: number[]; v: number[] } {
+  // 09:00 giờ VN hôm nay = 02:00 UTC
+  const now = Date.now();
+  const vnNow = new Date(now + 7 * 3600_000);
+  const vnMidnightUtc = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - 7 * 3600_000;
+  const open9h = vnMidnightUtc / 1000 + 2 * 3600; // unix seconds của 09:00 VN
+  const closes = [25.5, 25.6, 25.7, 25.8, 25.9];
+  return {
+    t: closes.map((_, i) => open9h + i * 15 * 60),
+    o: closes.map((c) => c - 0.05),
+    h: closes.map((c) => c + 0.05),
+    l: closes.map((c) => c - 0.1),
+    c: closes,
+    v: closes.map(() => 5000),
+  };
+}
+
+test('analyze route: intraday context có mặt khi DNSE có nến phút — gap/pace/date đúng hình thức', async () => {
+  const { get, fake } = setup();
+  // nến ngày nền quanh 25 (nghìn đồng) — close cuối ~25
+  seedAnalyze(fake, Array.from({ length: 150 }, () => 25));
+  const minutes = minuteUdfToday();
+  // stub ohlc theo resolution: 1D cho ngày, 15 cho phút
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    const resolution = url.searchParams.get('resolution');
+    if (url.searchParams.get('symbol') === 'HPG') {
+      return { body: resolution === '1D' ? udf(Array.from({ length: 150 }, () => 25)) : minutes };
+    }
+    return { body: udf(Array.from({ length: 150 }, () => 1250)) };
+  });
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.ok('intraday' in body, 'có trường intraday');
+  const intraday = body.intraday as Record<string, unknown> | null;
+  assert.ok(intraday !== null, 'có nến phút thì intraday không null');
+  assert.match(intraday.date as string, /^\d{8}$/, 'ngày compact yyyyMMdd');
+  assert.equal(typeof intraday.gapOpenPct, 'number', 'so với close nền 25k: open 25.45-25.5 chắc chắn khác 0');
+  assert.equal(intraday.lastPrice, 25900, 'giá nghìn đồng đã nhân 1000');
+  assert.equal(typeof intraday.volumePaceRatio === 'number' || intraday.volumePaceRatio === null, true);
+  assert.ok(Array.isArray(intraday.notes));
+});
+
+test('analyze route: DNSE lỗi nến phút vẫn phân tích bình thường, intraday null', async () => {
+  const { get, fake } = setup();
+  seedAnalyze(fake, Array.from({ length: 150 }, () => 25));
+  const dayUdf = udf(Array.from({ length: 150 }, () => 25));
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    const resolution = url.searchParams.get('resolution');
+    if (url.searchParams.get('symbol') === 'HPG' && resolution === '1D') return { body: dayUdf };
+    if (resolution !== '1D') return { status: 500, body: {} };
+    return { body: udf(Array.from({ length: 150 }, () => 1250)) };
+  });
+  const r = await get('/api/analyze/stocks/HPG');
+  assert.equal(r.status, 200, 'lỗi nến phút không được làm hỏng phân tích');
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.intraday, null);
+  assert.equal(typeof body.score, 'number');
+});

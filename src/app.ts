@@ -558,7 +558,18 @@ export function createApp(deps: Deps) {
     } catch (err) {
       if (!(err instanceof BrokerError)) throw err;
     }
-    const analysis = analyzeStock(code, chart, info, foreign, undefined, (await liveSessionOf(c)) ?? {});
+    // Nến phút 15' phiên gần nhất (best-effort) — ngữ cảnh intraday: gap, pace khối lượng
+    let minuteRows = null;
+    try {
+      const minuteChart = await chartOp(ctx(c), code, { period: 'minute', unit: 15, count: 34, date: null });
+      minuteRows = minuteChart.rows
+        .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
+        .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
+          typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
+    } catch (err) {
+      if (!(err instanceof BrokerError)) throw err;
+    }
+    const analysis = analyzeStock(code, chart, info, foreign, { live: (await liveSessionOf(c)) ?? {}, minuteRows });
     if (!analysis) return c.json({ error: 'Không đủ dữ liệu nến để phân tích (cần ít nhất 20 nến ngày).', code }, 422);
     return c.json(stockNames.learnFrom(analysis));
   });
@@ -573,7 +584,7 @@ export function createApp(deps: Deps) {
     } catch (err) {
       if (!(err instanceof BrokerError)) throw err;
     }
-    return c.json(analyzeMarket(info, chart, undefined, (await liveSessionOf(c)) ?? {}));
+    return c.json(analyzeMarket(info, chart, { live: (await liveSessionOf(c)) ?? {} }));
   });
 
   api.get('/analyze/portfolio', async (c) => {
@@ -587,7 +598,7 @@ export function createApp(deps: Deps) {
     for (const h of balance.holdings.slice(0, 10)) {
       try {
         const chart = await chartOp(ctx(c), h.code, ANALYSIS_QUERY);
-        scores.set(h.code, analyzeStock(h.code, chart, null, null, undefined, live));
+        scores.set(h.code, analyzeStock(h.code, chart, null, null, { live }));
       } catch {
         scores.set(h.code, null);
       }

@@ -11,6 +11,7 @@ import { sma, rsi, annualizedVolatility, maxDrawdown, offHigh, roc, type Bar } f
 import { scoreStock, type SignalLabel, type StockSignal } from './signals.ts';
 import { detectPatterns, type CandlePattern } from './patterns.ts';
 import { signalHistory, type SignalHistory } from './backtest.ts';
+import { intradayContext, type IntradayContext, type MinuteRow } from './intraday.ts';
 import { sessionContext, type LiveSessionInput, type SessionContext } from './session.ts';
 
 export type { SignalLabel, StockSignal };
@@ -121,6 +122,8 @@ export interface StockAnalysis {
   history: SignalHistory | null;
   /** Ngữ cảnh phiên giao dịch lúc phân tích — agent biết dữ liệu live hay chốt */
   session: SessionContext;
+  /** Ngữ cảnh intraday phiên gần nhất (gap, pace khối lượng) — null khi không có nến phút */
+  intraday: IntradayContext | null;
   /** Số nến đã dùng — agent biết độ tin cậy của phân tích */
   barCount: number;
   disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định';
@@ -130,14 +133,22 @@ export interface StockAnalysis {
  * Tổng hợp phân tích một mã từ chart ngày (đủ dài) + giá hiện tại (trần/sàn/tham chiếu).
  * Trả null nếu chuỗi nến quá ngắn (<20) — agent phải nói với user là không đủ dữ liệu.
  */
+export interface AnalyzeStockOptions {
+  now?: Date;
+  live?: LiveSessionInput;
+  /** Nến phút phiên gần nhất (chart minute của mã) — có thì phân tích kèm ngữ cảnh intraday */
+  minuteRows?: MinuteRow[] | null;
+}
+
 export function analyzeStock(
   code: string,
   chart: StockChartResult,
   info: StockInfoResult | null,
   foreign?: { netQty: number | null } | null,
-  now: Date = new Date(),
-  live: LiveSessionInput = {},
+  opts: AnalyzeStockOptions = {},
 ): StockAnalysis | null {
+  const now = opts.now ?? new Date();
+  const live = opts.live ?? {};
   const bars = barsOf(chart);
   const reference = info && info.price !== null && info.change !== null ? info.price - info.change : null;
   const result = scoreStock({
@@ -189,6 +200,9 @@ export function analyzeStock(
     weeklyTrend,
     history,
     session: sessionContext(now, live),
+    intraday: opts.minuteRows
+      ? intradayContext(opts.minuteRows, datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close, volume: d.bar.volume })), now)
+      : null,
     barCount: result.bars.length,
     disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',
   };
@@ -225,7 +239,9 @@ export interface MarketAnalysis {
  * Trạng thái thị trường từ chart ngày của chỉ số + độ rộng (nếu indexInfo có).
  * Regime: uptrend khi giá trên MA20 và MA20 trên MA50; downtrend ngược lại; còn lại sideways.
  */
-export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, now: Date = new Date(), live: LiveSessionInput = {}): MarketAnalysis {
+export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult, opts: { now?: Date; live?: LiveSessionInput } = {}): MarketAnalysis {
+  const now = opts.now ?? new Date();
+  const live = opts.live ?? {};
   const bars = barsOf(chart);
   const closes = bars.map((b) => b.close);
   const price = closes.length ? closes[closes.length - 1] : null;

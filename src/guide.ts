@@ -194,6 +194,7 @@ Ngoài score, analyze còn trả:
 - history: thống kê quá khứ của trạng thái tương tự trên chính mã này — bao nhiêu lần, win rate và lợi suất trung bình/trung vị/xấu nhất sau 5/10/20 phiên.
   Mẫu nhỏ, không trượt giá/phí — đọc như tham khảo định tính, TUYỆT ĐỐI không trình bày như xác suất tương lai.
 - session: phiên giao dịch lúc phân tích (ATO/liên tục/nghỉ trưa/ATC/đóng cửa/nghỉ lễ/tạm ngưng) — biết dữ liệu live hay chốt phiên. Trạng thái lấy THẬT từ sàn qua DNSE (gồm cả lịch nghỉ lễ và halt), chỉ khi mất kết nối mới rơi về ước lượng theo giờ.
+- intraday: ngữ cảnh phiên gần nhất từ nến phút — gapOpenPct (mở gap so với tham chiếu), changeFromOpenPct (hướng đi trong phiên), volumePaceRatio (khối lượng so với nhịp thường ngày tại cùng thời điểm; >1.8 đột biến, <0.45 cạn), cùng notes cảnh báo gap-up-bị-bán-ngược / hồi phục gap down. null khi không lấy được nến phút. Quan trọng vì nến ngày chỉ kể đến hôm qua — trong phiên, intraday mới là chuyện HÔM NAY. Pace là xấp xỉ tuyến tính theo phút khớp (255 phút/ngày), không tính phân phối chữ U — đọc tham khảo.
 - Khối ngoại phiên hiện tại được cộng vào điểm (component "foreign") khi có dữ liệu.
 
 size là TOÁN quản trị rủi ro thuần túy trên con số user nhập: không phải khuyến nghị, chưa gồm phí/thuế/trượt giá.
