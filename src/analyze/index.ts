@@ -387,16 +387,18 @@ export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartRe
       // Ngưỡng ±1.5%/20 phiên: VN30 thường sát VNINDEX nên chênh nhỏ đã có ý nghĩa cấu trúc
       let verdict: BluechipStructure['verdict'] = 'không đủ dữ liệu';
       let note = 'thiếu nến chung giữa hai chỉ số để so cấu trúc dòng tiền';
+      const big = opts.vn30Chart.name ?? 'blue-chip';
+      const wide = chart.name ?? 'chỉ số chung';
       if (rs.diff20 !== null) {
         if (rs.diff20 >= 1.5) {
           verdict = 'blue-chip dẫn dắt';
-          note = `VN30 vượt VNINDEX ${rs.diff20} điểm %/20 phiên — tiền tập trung large-cap; sóng tăng (hoặc đỡ giảm) nhờ blue-chip, smallcap tụt hậu`;
+          note = `${big} vượt ${wide} ${rs.diff20} điểm %/20 phiên — tiền tập trung large-cap; sóng tăng (hoặc đỡ giảm) nhờ blue-chip, smallcap tụt hậu`;
         } else if (rs.diff20 <= -1.5) {
           verdict = 'dòng tiền lan small/midcap';
-          note = `VN30 chậm hơn VNINDEX ${Math.abs(rs.diff20)} điểm %/20 phiên — tiền chạy vào midcap/penny, blue-chip chững; pha thị trường đầu cơ, rủi ro đảo chiều cao hơn`;
+          note = `${big} chậm hơn ${wide} ${Math.abs(rs.diff20)} điểm %/20 phiên — tiền chạy vào midcap/penny, blue-chip chững; pha thị trường đầu cơ, rủi ro đảo chiều cao hơn`;
         } else {
           verdict = 'đồng đều các nhóm';
-          note = `VN30 sát VNINDEX (chênh ${rs.diff20} điểm %/20 phiên) — dòng tiền trải đều các vốn hóa`;
+          note = `${big} sát ${wide} (chênh ${rs.diff20} điểm %/20 phiên) — dòng tiền trải đều các vốn hóa`;
         }
       }
       return { diff20: rs.diff20, diff5: rs.diff5, verdict, note };

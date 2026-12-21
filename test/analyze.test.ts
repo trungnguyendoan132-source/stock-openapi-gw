@@ -614,3 +614,50 @@ test('benchmark mặc định VNINDEX cho mã HOSE', async () => {
   const body = await r.json() as Record<string, unknown>;
   assert.equal(body.benchmarkIndex, 'VNINDEX', 'HPG là HOSE → chuẩn VNINDEX');
 });
+
+test('analyze/market?index=HNXINDEX: regime theo sàn HNX, bluechip so với HNX30', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  const seen: string[] = [];
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    const sym = url.searchParams.get('symbol') ?? '';
+    if (url.searchParams.get('resolution') === '1D') seen.push(sym);
+    if (sym === 'HNX30') return { body: udf(Array.from({ length: 150 }, (_, i) => 500 + i * 2)) };
+    return { body: udf(Array.from({ length: 150 }, (_, i) => 220 + i * 1)) };
+  });
+  fake.stub('/price/HNXINDEX/secdef', { body: [{ boardId: 'G1', marketId: 'INDEX', basicPrice: 230 }] });
+  const r = await get('/api/analyze/market?index=HNXINDEX');
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body = await r.json() as Record<string, unknown>;
+  assert.ok(seen.includes('HNXINDEX'), `fetch nến HNXINDEX (thấy: ${seen})`);
+  assert.ok(seen.includes('HNX30'), 'bluechip của sàn HNX là HNX30');
+  assert.ok(!seen.includes('VN30'), 'không fetch VN30 cho sàn HNX');
+  const bc = body.bluechip as Record<string, unknown> | null;
+  assert.ok(bc !== null && typeof bc.note === 'string');
+  assert.match(bc.note as string, /HNX30/, 'note dùng tên chỉ số động, không hardcode VN30');
+});
+
+test('analyze/market?index=UPCOM: không có chỉ số blue-chip → bluechip null', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  fake.stub('/price/ohlc', (call: Call) => {
+    const url = new URL(call.url);
+    if (url.searchParams.get('resolution') !== '1D') return { status: 500, body: {} };
+    return { body: udf(Array.from({ length: 150 }, (_, i) => 90 + i * 0.5)) };
+  });
+  fake.stub('/price/UPCOM/secdef', { body: [{ boardId: 'G1', marketId: 'INDEX', basicPrice: 110 }] });
+  const r = await get('/api/analyze/market?index=UPCOM');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  assert.equal(body.bluechip, null, 'UPCOM không có blue-chip index');
+  assert.ok(typeof body.regime === 'string', 'regime vẫn phân tích bình thường');
+});
+
+test('analyze/market?index=linh tinh: 400 với thông báo chỉ số hỗ trợ', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  const r = await get('/api/analyze/market?index=BTC');
+  assert.equal(r.status, 400);
+  assert.match((await r.json() as { error: string }).error, /VNINDEX.*HNXINDEX.*UPCOM/);
+});

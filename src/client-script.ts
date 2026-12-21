@@ -28,7 +28,7 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py index VNINDEX day [--count 60]   chart chỉ số (day, week, minute [đơn vị])
   python3 stock_openapi_gw.py investors HPG [--days 5]    giao dịch khối ngoại theo mã — days>1 kèm trend bán/mua ròng liên tiếp
   python3 stock_openapi_gw.py analyze HPG                   phân tích kỹ thuật định lượng một mã (điểm tín hiệu, cờ rủi ro)
-  python3 stock_openapi_gw.py market-scan                   trạng thái thị trường theo VNINDEX (regime, độ rộng)
+  python3 stock_openapi_gw.py market-scan [HNXINDEX|UPCOM]  trạng thái thị trường (mặc định VNINDEX; chọn sàn nhà khác nếu cần)
   python3 stock_openapi_gw.py portfolio-scan                quét rủi ro danh mục (tập trung, margin, T+2)
   python3 stock_openapi_gw.py size 25500 24000 10000000 [--target 28000] [--code HPG]
                                                           toán size vị thế: giá mua, giá cắt lỗ, ngân sách rủi ro (đồng)
@@ -240,9 +240,9 @@ def analyze_stock(code):
     return _call("GET", "/analyze/stocks/" + _q(code))
 
 
-def market_scan():
-    """Trạng thái thị trường theo VNINDEX: regime, độ rộng, chỉ báo"""
-    return _call("GET", "/analyze/market")
+def market_scan(index=None):
+    """Trạng thái thị trường: regime, độ rộng, cấu trúc blue-chip; index mặc định VNINDEX, chọn HNXINDEX/UPCOM cho sàn nhà"""
+    return _call("GET", "/analyze/market" + _query([("index", index)]))
 
 
 def portfolio_scan():
@@ -464,8 +464,8 @@ def _run(cmd, rest, opts):
         return investors(rest[0], count)
     if cmd == "analyze" and len(rest) == 1:
         return analyze_stock(rest[0])
-    if cmd == "market-scan" and not rest:
-        return market_scan()
+    if cmd == "market-scan" and len(rest) <= 1:
+        return market_scan(rest[0] if rest else None)
     if cmd == "portfolio-scan" and not rest:
         return portfolio_scan()
     if cmd == "size" and len(rest) == 3:

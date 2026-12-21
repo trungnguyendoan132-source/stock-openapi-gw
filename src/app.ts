@@ -20,6 +20,7 @@ import { analyzeMarket, analyzeStock, benchmarkIndexOf, scanPortfolio } from './
 import { positionSize, SizeInputError } from './analyze/sizing.ts';
 import { tickStep } from './brokers/dnse/orders.ts';
 import { searchListing } from './brokers/dnse/listing.ts';
+import { parseIndexCode } from './brokers/dnse/market.ts';
 import type { Feature } from './brokers/features.ts';
 import type { Ops } from './brokers/ops.ts';
 import { BrokerError, UnsupportedError, UnsupportedValueError, type Broker, type Brokers, type OpCtx } from './brokers/types.ts';
@@ -582,20 +583,37 @@ export function createApp(deps: Deps) {
   api.get('/analyze/market', async (c) => {
     const chartOp = opOf(c, 'analyze', 'indexChart');
     requirePermission(c.get('user'), 'info');
-    const chart = await chartOp(ctx(c), 'VNINDEX', ANALYSIS_QUERY);
-    const [info, minuteChart, liveSession, vn30Chart] = await Promise.all([
-      attempt(() => opOf(c, 'analyze', 'indexInfo')(ctx(c), 'VNINDEX')),
+    // ?index= chọn sàn: mặc định VNINDEX; mã HNX/UPCOM có regime sàn nhà khác hẳn HOSE
+    const indexParam = (c.req.query('index') ?? 'VNINDEX').trim().toUpperCase();
+    // Validate trước khi resolve alias — parseIndexCode ném DnseError thành 422, còn input sai
+    // cú pháp của agent đáng nhận 400 với thông báo rõ các chỉ số hỗ trợ
+    let indexName: string;
+    try {
+      indexName = parseIndexCode(indexParam);
+    } catch {
+      indexName = '';
+    }
+    if (!['VNINDEX', 'HNXINDEX', 'UPCOM'].includes(indexName)) {
+      return c.json({ error: `Chỉ số không hỗ trợ cho phân tích thị trường: ${indexParam}. Dùng VNINDEX (mặc định), HNXINDEX hoặc UPCOM.` }, 400);
+    }
+    // Cấu trúc blue-chip theo sàn: VNINDEX so VN30, HNXINDEX so HNX30; UPCOM không có chỉ số blue-chip
+    const bluechipIndex = indexName === 'VNINDEX' ? 'VN30' : indexName === 'HNXINDEX' ? 'HNX30' : null;
+    const chart = await chartOp(ctx(c), indexName, ANALYSIS_QUERY);
+    const [info, minuteChart, liveSession, bluechipChart] = await Promise.all([
+      attempt(() => opOf(c, 'analyze', 'indexInfo')(ctx(c), indexName)),
       // Nến phút 15' của chỉ số — gap/pace toàn thị trường
-      attempt(() => chartOp(ctx(c), 'VNINDEX', { period: 'minute', unit: 15, count: 34, date: null })),
+      attempt(() => chartOp(ctx(c), indexName, { period: 'minute', unit: 15, count: 34, date: null })),
       liveSessionOf(c),
-      // VN30 ngày — cấu trúc dòng tiền blue-chip so với VNINDEX
-      attempt(() => chartOp(ctx(c), 'VN30', ANALYSIS_QUERY)),
+      // Chỉ số blue-chip của sàn — cấu trúc dòng tiền theo vốn hóa
+      bluechipIndex !== null
+        ? attempt(() => chartOp(ctx(c), bluechipIndex, ANALYSIS_QUERY))
+        : Promise.resolve(null),
     ]);
     const minuteRows = minuteChart === null ? null : minuteChart.rows
       .map((r) => r as { time?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown; volume?: unknown })
       .filter((r): r is { time: string; open: number; high: number; low: number; close: number; volume: number } =>
         typeof r.time === 'string' && typeof r.open === 'number' && typeof r.high === 'number' && typeof r.low === 'number' && typeof r.close === 'number' && typeof r.volume === 'number');
-    return c.json(analyzeMarket(info, chart, { live: liveSession ?? {}, minuteRows, vn30Chart }));
+    return c.json(analyzeMarket(info, chart, { live: liveSession ?? {}, minuteRows, vn30Chart: bluechipChart }));
   });
 
   api.get('/analyze/portfolio', async (c) => {
