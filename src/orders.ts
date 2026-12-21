@@ -232,6 +232,20 @@ export async function placeOrder<C>(
 
     // Tỷ trọng sức mua mà lệnh chiếm — cảnh báo tập trung: typo thêm một số 0 là all-in tài khoản,
     // user đọc con số tuyệt đối khó nhận ra, tỷ trọng thì thấy ngay
+    // Tác động giá: lệnh chiếm tỷ trọng lớn trong thanh khoản ngày của mã thì tự nó đẩy giá —
+    // small-cap VN khớp vài tỷ/phiên, lệnh vài trăm triệu đã là phần lớn thanh khoản
+    const avgDailyValue = limits?.avgDailyValue ?? null;
+    const liquidityImpact = avgDailyValue !== null && avgDailyValue > 0 && estimatedValue !== null
+      ? {
+        sharePct: Math.round((estimatedValue / avgDailyValue) * 1000) / 10,
+        avgDailyTy: Math.round(avgDailyValue / 1e7) / 100,
+        note: estimatedValue / avgDailyValue >= 0.25
+          ? `TÁC ĐỘNG GIÁ LỚN: lệnh chiếm ~${Math.round((estimatedValue / avgDailyValue) * 100)}% thanh khoản trung bình ngày của ${order.code} — tự lệnh này đẩy giá, trượt giá nặng gần như chắc chắn; chia nhỏ ra nhiều phần trong ngày, dùng LO không dùng MP`
+          : estimatedValue / avgDailyValue >= 0.1
+            ? `lệnh chiếm ~${Math.round((estimatedValue / avgDailyValue) * 100)}% thanh khoản ngày — có tác động giá, nên dùng LO và cân nhắc chia nhỏ`
+            : 'lệnh nhỏ so với thanh khoản ngày của mã — tác động giá không đáng kể',
+      }
+      : null;
     const ppBuy = limits?.ppBuy ?? null;
     const powerUse = side === 'buy' && ppBuy !== null && ppBuy > 0 && estimatedValue !== null
       ? {
@@ -253,6 +267,7 @@ export async function placeOrder<C>(
         ...(estimatedValue !== null ? { estimatedValue } : {}),
         ...(costs !== null ? { costs } : {}),
         ...(powerUse !== null ? { powerUse } : {}),
+        ...(liquidityImpact !== null ? { liquidityImpact } : {}),
         ...(limits ? { limits } : {}),
         ...(auction ? { auction } : {}),
         sessionNote,

@@ -204,6 +204,57 @@ test('bán quá qmaxSell của ppse bị 400 ngay xem trước, trong sức bán
   assert.equal(ok.status, 200, JSON.stringify(await ok.json()));
 });
 
+test('liquidityImpact: lệnh chiếm phần lớn thanh khoản ngày thì cảnh báo tác động giá', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  // Chart 20 phiên: close 25 nghìn (→25.000đ sau quy đổi), volume 20.000cp/phiên → thanh khoản ~500tr/ngày
+  const len = 20;
+  const t0 = 1700000000 - len * 86400;
+  fake.stub('/price/ohlc', {
+    body: {
+      s: 'ok',
+      t: Array.from({ length: len }, (_, i) => t0 + i * 86400),
+      o: Array.from({ length: len }, () => 25),
+      h: Array.from({ length: len }, () => 25.2),
+      l: Array.from({ length: len }, () => 24.8),
+      c: Array.from({ length: len }, () => 25),
+      v: Array.from({ length: len }, () => 20000),
+    },
+  });
+  // Mua 5.000cp × 25.000 = 125tr = 25% thanh khoản ngày → cảnh báo mạnh nhất
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 5000, type: 'limit', price: 25000 });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body: any = await r.json();
+  assert.ok(body.liquidityImpact, 'phải có liquidityImpact khi chart lấy được');
+  assert.ok(body.liquidityImpact.sharePct >= 24, `sharePct ${body.liquidityImpact.sharePct}`);
+  assert.equal(body.liquidityImpact.avgDailyTy, 0.5, 'thanh khoản 0.5 tỷ/ngày');
+  assert.match(body.liquidityImpact.note, /TÁC ĐỘNG GIÁ LỚN/, body.liquidityImpact.note);
+  assert.match(body.liquidityImpact.note, /chia nhỏ/, body.liquidityImpact.note);
+});
+
+test('liquidityImpact: lệnh nhỏ so với thanh khoản thì note nhẹ, không cảnh báo', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  const len = 20;
+  const t0 = 1700000000 - len * 86400;
+  fake.stub('/price/ohlc', {
+    body: {
+      s: 'ok',
+      t: Array.from({ length: len }, (_, i) => t0 + i * 86400),
+      o: Array.from({ length: len }, () => 25),
+      h: Array.from({ length: len }, () => 25.2),
+      l: Array.from({ length: len }, () => 24.8),
+      c: Array.from({ length: len }, () => 25),
+      v: Array.from({ length: len }, () => 20000),
+    },
+  });
+  // 100cp = 2.5tr = 0.5% thanh khoản → không đáng kể
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 25000 });
+  const body: any = await r.json();
+  assert.ok(body.liquidityImpact.sharePct < 1, `sharePct ${body.liquidityImpact.sharePct}`);
+  assert.match(body.liquidityImpact.note, /không đáng kể/);
+});
+
 test('powerUse: lệnh mua chiếm gần hết sức mua thì cảnh báo TẬP TRUNG, chiếm ít thì note nhẹ', async () => {
   const { post, otp, fake } = setup();
   await otp();

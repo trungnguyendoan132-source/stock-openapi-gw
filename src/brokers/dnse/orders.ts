@@ -16,7 +16,7 @@ import type { PreparedOrder } from '../../orders.ts';
 import { loanPackages, orderStatus, pickCashPackage, sideOf } from './account.ts';
 import { searchListing } from './listing.ts';
 import { DnseError } from './errors.ts';
-import { asRow, liveSession, numOf, str, type MarketCtx as Ctx, vnd } from './market.ts';
+import { asRow, liveSession, numOf, stockChart, str, type MarketCtx as Ctx, vnd } from './market.ts';
 
 const MARKET = 'STOCK';
 
@@ -160,7 +160,7 @@ async function ppseOf(ctx: Ctx, loanPicker: (ctx: Ctx, symbol: string) => Promis
 
 export async function validateDnseOrder(
   ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>,
-): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null } | null> {
+): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
 
@@ -212,7 +212,20 @@ export async function validateDnseOrder(
       }
     }
   }
-  return band !== null || ppBuy !== null ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy } : null;
+  // Thanh khoản trung bình 20 phiên (đồng/ngày) — best-effort: preview cần để cảnh báo tác động giá
+  // khi lệnh chiếm tỷ trọng lớn trong thanh khoản ngày của mã (nhất là small-cap VN)
+  let avgDailyValue: number | null = null;
+  try {
+    const chart = await stockChart(ctx, order.code, { period: 'day', unit: null, count: 25, date: null });
+    const rows = (chart.rows as Array<{ close: number | null; volume: number | null }>).filter((r) => typeof r.close === 'number' && typeof r.volume === 'number');
+    const values = rows.slice(-20).map((r) => (r.close ?? 0) * (r.volume ?? 0)).filter((v) => v > 0);
+    if (values.length >= 5) avgDailyValue = values.reduce((s, v) => s + v, 0) / values.length;
+  } catch {
+    avgDailyValue = null;
+  }
+  return band !== null || ppBuy !== null || avgDailyValue !== null
+    ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue }
+    : null;
 }
 
 // ── Mua/bán ──────────────────────────────────────────
