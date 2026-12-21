@@ -161,3 +161,21 @@ test('VWAP: giá dưới VWAP thì note bên bán ưu thế; phiên không khố
   assert.equal(zero.vwap, null);
   assert.equal(zero.vsVwapPct, null);
 });
+
+test('valueTradedTy: tổng giá trị khớp phiên theo tỷ đồng', () => {
+  // Hai nến 15 phút: 20đ×100cp + 21đ×900cp — hmm, giá minute của cổ phiếu đã là ĐỒNG sau quy đổi;
+  // fixture ở đây mô phỏng giá đồng trực tiếp: 20.000đ × 100 + 21.000đ × 900 = 2tr + 18.9tr = 20.9tr = 0.0209 tỷ
+  const rows = [
+    { time: '20260115090000', open: 20000, high: 20100, low: 19900, close: 20000, volume: 100 },
+    { time: '20260115091500', open: 20000, high: 21100, low: 20900, close: 21000, volume: 900 },
+  ];
+  const ctx = intradayContext(rows, [{ date: '20260114', close: 19800, volume: 5000 }], new Date('2026-01-15T04:00:00Z'))!;
+  // (20000×100 + 21000×900) / 1e9 = 20900000/1e9 = 0.0209 tỷ
+  assert.ok(Math.abs((ctx.valueTradedTy ?? 0) - 0.02) < 0.01, `valueTradedTy ${ctx.valueTradedTy}`);
+  // phiên không khớp gì → null
+  const zero = intradayContext(
+    [{ time: '20260115090000', open: 20000, high: 20000, low: 20000, close: 20000, volume: 0 }],
+    [{ date: '20260114', close: 20000, volume: 5000 }], new Date('2026-01-15T04:00:00Z'),
+  )!;
+  assert.equal(zero.valueTradedTy, null);
+});

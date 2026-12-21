@@ -33,6 +33,8 @@ export interface IntradayContext {
   dayLow: number;
   lastPrice: number;
   volumeSoFar: number;
+  /** Giá trị khớp của phiên tính theo TỶ đồng (sum close×volume các nến phút) — lăng kính quen thuộc của trader VN: "hôm nay khớp 450 tỷ" */
+  valueTradedTy: number | null;
   /**
    * Khối lượng hiện tại so với nhịp trung bình 20 phiên tại cùng thời điểm trong ngày.
    * >1 chạy nhanh hơn thường ngày, <1 chậm hơn. null khi phiên quá non (<15 phút khớp)
@@ -126,6 +128,10 @@ export function intradayContext(
   }
   const vsVwapPct = vwap !== null && vwap > 0 ? round2(((last.close - vwap) / vwap) * 100) : null;
 
+  // Giá trị khớp phiên theo tỷ — close nến phút đã quy đổi đồng (cổ phiếu) nên close×volume là đồng khớp
+  const valueTraded = dayRows.reduce((s, x) => s + x.row.close * x.row.volume, 0);
+  const valueTradedTy = valueTraded > 0 ? round2(valueTraded / 1e9) : null;
+
   // Đóng cửa phiên trước: nến ngày cuối cùng TRƯỚC ngày của chuỗi phút.
   // Nến ngày trùng ngày hiện tại là nến đang hình thành — không phải close phiên trước.
   const dailySorted = [...dailyRows].map((d) => ({ ...d, date: normDate(d.date) })).sort((a, b) => a.date < b.date ? -1 : 1);
@@ -181,6 +187,7 @@ export function intradayContext(
     minutesElapsed: elapsed,
     vwap,
     vsVwapPct,
+    valueTradedTy,
     notes,
   };
 }

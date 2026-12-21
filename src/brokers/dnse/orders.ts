@@ -164,6 +164,11 @@ export async function validateDnseOrder(
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
 
+  // Chart thanh khoản không phụ thuộc band/ppse — bắn ngay từ đầu, song song với chuỗi validation chính.
+  // Validate chạy cả ở preview lẫn confirm nên latency của nó là latency UX của agent.
+  const chartPromise = stockChart(ctx, order.code, { period: 'day', unit: null, count: 25, date: null })
+    .catch(() => null);
+
   // MP chỉ hợp lệ trong khớp liên tục — sàn từ chối MP trong phiên định kỳ ATO/ATC.
   // Chặn CHỈ KHI sàn tự xác nhận qua trading-session live (10=ATO, 30=ATC) — không đoán
   // theo đồng hồ server (nghỉ lễ, lệch giờ). Tra phiên lỗi → bỏ qua: DNSE tự từ chối MP
@@ -215,13 +220,11 @@ export async function validateDnseOrder(
   // Thanh khoản trung bình 20 phiên (đồng/ngày) — best-effort: preview cần để cảnh báo tác động giá
   // khi lệnh chiếm tỷ trọng lớn trong thanh khoản ngày của mã (nhất là small-cap VN)
   let avgDailyValue: number | null = null;
-  try {
-    const chart = await stockChart(ctx, order.code, { period: 'day', unit: null, count: 25, date: null });
+  const chart = await chartPromise;
+  if (chart !== null) {
     const rows = (chart.rows as Array<{ close: number | null; volume: number | null }>).filter((r) => typeof r.close === 'number' && typeof r.volume === 'number');
     const values = rows.slice(-20).map((r) => (r.close ?? 0) * (r.volume ?? 0)).filter((v) => v > 0);
     if (values.length >= 5) avgDailyValue = values.reduce((s, v) => s + v, 0) / values.length;
-  } catch {
-    avgDailyValue = null;
   }
   return band !== null || ppBuy !== null || avgDailyValue !== null
     ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue }
