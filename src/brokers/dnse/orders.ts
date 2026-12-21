@@ -1,0 +1,255 @@
+/**
+ * Lệnh DNSE: mua/bán (session của beginOrder) và sửa/hủy (PreparedOrder của amendOrder).
+ * DNSE không có giao dịch mô phỏng cho retail — mọi lệnh đều là lệnh THẬT.
+ * Xem trước/chống trùng/ghi log/gửi đúng một lần do src/orders.ts đảm nhiệm; file này dựng body,
+ * gửi một lần và kiểm tra khớp. Lệnh cần trading token (OTP 8 giờ) — thiếu thì "chưa gửi" với hướng dẫn rõ.
+ * Khác biệt TTCK Việt Nam xử lý ở đây:
+ * - orderType theo spec DNSE: LO (limit), MTL (market), ATO, ATC. HOSE/HNX hỗ trợ; UPCOM chỉ LO.
+ * - Giá phải trong biên trần/sàn (kiểm tra trước bằng secdef — tiết kiệm một vòng lỗi cho agent).
+ * - Khối lượng bội số 100 là lô chẵn; lô lẻ vẫn khớp phiên liên tục — không cấm, DNSE kiểm cuối.
+ * - loanPackageId bắt buộc: tự chọn gói tiền mặt, user có thể ghi đè bằng loanPackageId trong body.
+ */
+
+import { InputError, isPrice, parseConfirm, type AmendAction, type OrderInput } from '../../input.ts';
+import type { OrderSession } from '../ops.ts';
+import type { PreparedOrder } from '../../orders.ts';
+import { loanPackages, orderStatus, pickCashPackage, sideOf } from './account.ts';
+import { DnseError } from './errors.ts';
+import { asRow, numOf, str, type MarketCtx as Ctx, vnd } from './market.ts';
+
+const MARKET = 'STOCK';
+
+/** Loại lệnh public API -> orderType DNSE. ngoài bảng này thì route đã chặn, đây là lớp phòng thứ hai.
+ *  Spec DNSE: LO giới hạn; MOK/MAK/MTL thị trường; ATO/ATC phiên định kỳ; PLO sau giờ.
+ *  market (public) -> MTL (khớp phần có ngay, phần còn lại chuyển thành LO ở giá khớp cuối —
+ *  gần nhất với kỳ vọng "lệnh thị trường"; MP của HOSE không nằm trong tài liệu DNSE). */
+const ORDER_TYPES: Readonly<Record<string, string>> = { limit: 'LO', market: 'MTL', ato: 'ATO', atc: 'ATC' };
+
+const REAL = 'DNSE không có tài khoản mô phỏng cho API này — mọi lệnh đều là lệnh thật bằng tiền thật.';
+const CONFIRM = 'Hỏi user xác nhận nội dung này, rồi gửi lại y nguyên kèm "confirm": true là lệnh được tiếp nhận.';
+const AMEND_UNKNOWN_MSG = 'Không nhận được trả lời của DNSE nên không rõ hủy/sửa đã được tiếp nhận chưa. '
+  + 'ĐỪNG gửi lại — kiểm tra trạng thái lệnh gốc bằng order-status trước rồi hỏi user.';
+
+/** Thời gian kiểm tra khớp (dnse/index.ts quyết định) */
+export interface DnseFillTiming {
+  waitsMs: readonly number[];
+  secondMs: number;
+  pollMs: number;
+  budgetMs: number;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const ended = (s: { status: string; remainingQty: number | null }) =>
+  s.status === 'filled' || s.status === 'rejected' || s.status === 'canceled' || (s.status === 'partial' && s.remainingQty === 0);
+
+/** Biên giá trong ngày của mã (secdef, đơn vị đồng). Lỗi secdef thì bỏ qua kiểm tra — DNSE vẫn kiểm cuối */
+async function priceBand(ctx: Ctx, symbol: string): Promise<{ ceiling: number | null; floor: number | null }> {
+  try {
+    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/price/${symbol}/secdef`, query: { boardId: 'G1' } });
+    const row = asRow(Array.isArray(r) ? r[0] : r);
+    return { ceiling: vnd(numOf(row, 'ceilingPrice', 'ceiling')), floor: vnd(numOf(row, 'floorPrice', 'floor')) };
+  } catch {
+    return { ceiling: null, floor: null };
+  }
+}
+
+/** Gói vay cho lệnh: cache theo user+mã trong phiên (gói ít khi đổi). Cho phép body ghi đè */
+export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, number | null>) {
+  return async (_ctx: Ctx, symbol: string): Promise<number | null> => {
+    const key = `${ctx.user.id}\n${symbol}`;
+    if (cache.has(key)) return cache.get(key)!;
+    let picked: number | null = null;
+    try {
+      const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
+      picked = pickCashPackage(await loanPackages(ctx, acc, symbol));
+    } catch {
+      picked = null; // để DNSE báo lỗi khi đặt — thông điệp rõ hơn là đoán
+    }
+    cache.set(key, picked);
+    return picked;
+  };
+}
+
+// ── Mua/bán ──────────────────────────────────────────
+
+/**
+ * Session mua/bán. Body dựng một lần ở đây. send POST đúng một lần (POST /accounts/orders?marketType=STOCK,
+ * accountNo nằm trong body — theo spec DNSE). fill chỉ GET lại trạng thái. close không việc gì.
+ */
+export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, timing: DnseFillTiming, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>): Promise<OrderSession> {
+  return (async (): Promise<OrderSession> => {
+    const orderType = Object.hasOwn(ORDER_TYPES, order.type) ? ORDER_TYPES[order.type] : null;
+    if (orderType === null) {
+      throw new InputError('Loại lệnh DNSE hỗ trợ: limit (LO), market (MTL), ato, atc.');
+    }
+    // Kiểm biên giá trước cho thông điệp rõ ràng (LO có giá; MTL/ATO/ATC không cần)
+    if (orderType === 'LO') {
+      if (!isPrice(order.price)) throw new InputError('Lệnh LO cần price là số nguyên đồng (ví dụ 27500).');
+      const band = await priceBand(ctx, order.code);
+      if (band.ceiling !== null && band.floor !== null && (order.price! > band.ceiling || order.price! < band.floor)) {
+        throw new InputError(`Giá ${order.price}đ ngoài biên dao động hôm nay của ${order.code} (sàn ${band.floor}đ – trần ${band.ceiling}đ). Không gửi lệnh.`);
+      }
+    }
+    if (order.qty < 1) throw new InputError('qty phải là số nguyên dương (lô chẵn 100; lô lẻ vẫn khớp phiên liên tục).');
+
+    const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
+    const override = (order as unknown as Record<string, unknown>).loanPackageId;
+    const loanPackageId = typeof override === 'number' && Number.isInteger(override) ? override : await loanPicker(ctx, order.code);
+    if (loanPackageId === null) {
+      throw new InputError(`Không lấy được gói vay (loanPackageId) cho ${order.code}. Kiểm tra tiểu khoản có quyền giao dịch không. Không gửi lệnh.`);
+    }
+
+    // Body theo reference chính thức (python SDK examples/reference/orders-email-otp.py):
+    // KHÔNG có accountNo (nằm trong path), KHÔNG có price với lệnh không giá
+    const body: Record<string, unknown> = {
+      symbol: order.code,
+      side: side === 'buy' ? 'NB' : 'NS',
+      orderType,
+      quantity: order.qty,
+      loanPackageId,
+      ...(orderType === 'LO' ? { price: order.price } : {}),
+    };
+
+    return {
+      send: async () => {
+        const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+          method: 'POST', path: `/accounts/${acc}/orders`, query: { marketType: MARKET, orderCategory: 'NORMAL' }, body, trading: true, order: true,
+        });
+        const row = asRow(r);
+        const id = row.id;
+        const orderNo = typeof id === 'string' ? id : typeof id === 'number' ? String(id) : null;
+        if (orderNo === null || orderNo === '') {
+          // DNSE tiếp nhận nhưng không đọc được id — không được gửi lại
+          throw new DnseError('DNSE tiếp nhận lệnh nhưng không đọc được mã lệnh trong trả lời. KHÔNG gửi lại — kiểm tra orders trước.', { answered: true, refused: false });
+        }
+        return { orderNo, message: 'DNSE đã tiếp nhận lệnh.' };
+      },
+      fill: async (orderNo, arrivedAt) => {
+        if (orderNo === null) return { status: 'unknown', error: 'Không có mã lệnh để kiểm tra khớp.' };
+        const end = arrivedAt + timing.budgetMs + timing.pollMs;
+        let last: Awaited<ReturnType<typeof orderStatus>> | null = null;
+        const look = async (): Promise<boolean> => {
+          let timer: NodeJS.Timeout | undefined;
+          const late = new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), Math.max(0, end - Date.now()));
+          });
+          const s = await Promise.race([orderStatus(ctx, orderNo, order.code), late]).finally(() => clearTimeout(timer));
+          if (s === null) return false;
+          last = s;
+          return !ended(s);
+        };
+        if (order.waitSec === 0) {
+          for (const ms of timing.waitsMs) {
+            await sleep(ms);
+            if (!(await look())) break;
+          }
+        } else {
+          const deadline = Math.min(Date.now() + order.waitSec * timing.secondMs, arrivedAt + timing.budgetMs);
+          let wait = Math.min(timing.pollMs, Math.max(0, deadline - Date.now()));
+          for (;;) {
+            await sleep(wait);
+            if (!(await look()) || Date.now() + timing.pollMs > deadline) break;
+            wait = timing.pollMs;
+          }
+        }
+        if (last === null) return { status: 'unknown', error: 'Chưa kiểm tra được khớp trong thời gian yêu cầu. Lệnh đã tiếp nhận — dùng order-status kiểm tra lại.' };
+        const { status, filledQty, remainingQty, filledPrice, brokerStatus } = last;
+        return { status, filledQty, remainingQty, filledPrice, source: 'poll', brokerStatus };
+      },
+      close: () => {},
+    };
+  })();
+}
+
+// ── Hủy/sửa ──────────────────────────────────────────
+
+/**
+ * Đọc body hủy/sửa (orderNo + mã; sửa cần qty/price mới) rồi tra lệnh gốc để mô tả.
+ * Chặn trước khi gửi (400): lệnh không tồn tại, lệnh đã kết thúc.
+ * DNSE: hủy = DELETE /accounts/{acc}/orders/{id}; sửa = PUT cùng path với {price, quantity}.
+ * Lưu ý DNSE: sửa lệnh cơ sở = hủy lệnh cũ + đặt lệnh mới (sửa được cả giá lẫn khối lượng).
+ */
+export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown): Promise<PreparedOrder> {
+  const b = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const orderNo = String(b.orderNo ?? '').trim();
+  if (!/^\d{1,20}$/.test(orderNo)) throw new InputError('orderNo là mã lệnh số mà DNSE trả về khi đặt (trường id).');
+  const code = String(b.code ?? '').trim().toUpperCase();
+  if (!code) throw new InputError('code là mã chứng khoán của lệnh gốc (ví dụ HPG).');
+  let qty = 0;
+  let price: number | null = null;
+  if (action === 'modify') {
+    if (typeof b.qty !== 'number' || !Number.isInteger(b.qty) || b.qty < 1) {
+      throw new InputError('Sửa lệnh (modify) cần qty — khối lượng mới sau sửa, số nguyên dương.');
+    }
+    if (!isPrice(b.price)) throw new InputError('Sửa lệnh (modify) cần price — giá mới, số nguyên đồng (ví dụ 27500).');
+    qty = b.qty;
+    price = b.price as number;
+  } else {
+    const q = b.qty ?? 0;
+    if (typeof q !== 'number' || !Number.isInteger(q) || q < 0) throw new InputError('qty là số nguyên >= 0 (0 hoặc bỏ trống = toàn bộ khối lượng còn lại).');
+    if (b.price !== undefined && b.price !== null) throw new InputError('Hủy lệnh (cancel) không dùng price.');
+    qty = q;
+  }
+  parseConfirm(b.confirm);
+
+  const word = action === 'cancel' ? 'hủy' : 'sửa';
+  const t = await orderStatus(ctx, orderNo, code);
+  if (t.status === 'notFound') {
+    throw new InputError(`Không tìm thấy lệnh ${orderNo} của mã ${code} trên DNSE. Kiểm tra lại bằng orders. Chưa gửi gì.`);
+  }
+  if (t.status === 'filled' || t.status === 'canceled' || t.status === 'rejected' || t.remainingQty === 0) {
+    throw new InputError(`Lệnh ${orderNo} đã kết thúc (trạng thái ${t.brokerStatus ?? t.status}) nên không ${word} được. Chưa gửi gì.`);
+  }
+  if (action === 'cancel' && qty > 0 && t.remainingQty !== null && qty < t.remainingQty) {
+    throw new InputError(`DNSE hủy toàn bộ khối lượng còn lại của lệnh (còn ${t.remainingQty} cp). Bỏ qty hoặc để 0. Chưa gửi gì.`);
+  }
+  if (action === 'modify' && t.filledQty !== null && t.filledQty > 0 && qty <= t.filledQty) {
+    throw new InputError(`Lệnh đã khớp ${t.filledQty} cp nên khối lượng mới phải lớn hơn số đã khớp. Chưa gửi gì.`);
+  }
+  if (action === 'modify' && price !== null) {
+    const band = await priceBand(ctx, code);
+    if (band.ceiling !== null && band.floor !== null && (price > band.ceiling || price < band.floor)) {
+      throw new InputError(`Giá mới ${price}đ ngoài biên dao động hôm nay của ${code} (sàn ${band.floor}đ – trần ${band.ceiling}đ). Chưa gửi gì.`);
+    }
+  }
+
+  const target = { status: t.status, brokerStatus: t.brokerStatus, orderQty: t.orderQty, filledQty: t.filledQty, remainingQty: t.remainingQty, filledPrice: t.filledPrice };
+  const summary = { action, orderNo, code, qty, price, mode: ctx.user.mode, target };
+  const what = action === 'cancel'
+    ? `hủy toàn bộ khối lượng còn lại${t.remainingQty !== null ? ` (${t.remainingQty} cp)` : ''}`
+    : `sửa thành giá ${price}đ, khối lượng ${qty} cp (DNSE hủy lệnh cũ và đặt lệnh mới — mã lệnh sẽ đổi)`;
+  return {
+    summary,
+    preview: () => ({
+      message: `Chưa ${word} — xác nhận thì lệnh DNSE ${orderNo} (mã ${code}) sẽ được ${what}. ${REAL} ${CONFIRM}`,
+    }),
+    duplicate: null,
+    log: { side: action, code, qty, type: null, price, originalOrderNo: orderNo },
+    unknownMessage: AMEND_UNKNOWN_MSG,
+    send: async () => {
+      const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
+      if (action === 'cancel') {
+        await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+          method: 'DELETE', path: `/accounts/${acc}/orders/${orderNo}`, query: { marketType: MARKET, orderCategory: 'NORMAL' }, trading: true, order: 'cancel',
+        });
+        return {
+          log: { orderNo },
+          reply: { orderNo, originalOrderNo: orderNo },
+          message: `DNSE đã tiếp nhận yêu cầu hủy. Kết quả kiểm tra bằng order-status với mã lệnh gốc ${orderNo}.`,
+        };
+      }
+      const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+        method: 'PUT', path: `/accounts/${acc}/orders/${orderNo}`, query: { marketType: MARKET, orderCategory: 'NORMAL' },
+        body: { price, quantity: qty }, trading: true, order: 'modify',
+      });
+      const row = asRow(r);
+      const newId = str(row.id) ?? (numOf(row, 'id') !== null ? String(numOf(row, 'id')) : orderNo);
+      return {
+        log: { orderNo: newId },
+        reply: { orderNo: newId, originalOrderNo: orderNo },
+        message: `DNSE đã tiếp nhận sửa lệnh. Sửa cơ sở = hủy + đặt mới: theo dõi lệnh mới qua mã ${newId}, lệnh gốc ${orderNo} sẽ chuyển trạng thái hủy/thay thế.`,
+      };
+    },
+  };
+}

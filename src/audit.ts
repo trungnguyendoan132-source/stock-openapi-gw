@@ -1,66 +1,62 @@
 /**
- * 주문 기록 (JSON Lines). 키·시크릿·토큰은 절대 넣지 않는다.
+ * Nhật ký lệnh (JSON Lines). Tuyệt đối không đưa key/secret/token vào.
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { BROKER_IDS, type BrokerId, type Mode } from './store.ts';
+import { searchListing } from './brokers/dnse/listing.ts';
 
-/** market 시장가, limit 지정가, limit-ioc 지정가(IOC), best 최유리지정가, best-ioc 최유리지정가(IOC) */
-export type OrderType = 'market' | 'limit' | 'limit-ioc' | 'best' | 'best-ioc';
+/** market = MP (thị giá), limit = LO (giới hạn), ato = lệnh ATO mở cửa, atc = lệnh ATC đóng cửa — theo sàn HOSE/HNX */
+export type OrderType = 'market' | 'limit' | 'ato' | 'atc';
 
 export interface OrderEntry {
   at: string;
   userId: string;
   userName: string;
-  /** 사용자의 메일. 메일이 없는 사용자(배포 전 사용자)는 null. 예전 기록 줄에는 이 필드가 없다 */
+  /** Email của user. User không có email thì null. Dòng nhật ký cũ có thể không có trường này */
   email: string | null;
   mode: Mode;
-  /** 주문을 보낸 증권사. 이제 쓰는 줄에는 늘 있고, 예전 기록 줄에는 없다 (그때는 모두 키움) */
+  /** Broker đã gửi lệnh. Dòng mới luôn có; dòng nhật ký rất cũ (tiền chuyên biệt) có thể thiếu — đọc là dnse */
   broker?: BrokerId;
-  /**
-   * buy 매수, sell 매도, cancel 취소, modify 정정, reserve-buy 예약매수, reserve-sell 예약매도, reserve-cancel 예약취소
-   * (예전 기록에는 buy, sell 만 있음)
-   */
-  side: 'buy' | 'sell' | 'cancel' | 'modify' | 'reserve-buy' | 'reserve-sell' | 'reserve-cancel';
+  /** buy mua, sell bán, cancel hủy, modify sửa. TTCK Việt Nam không có lệnh đặt trước (reserve) của Hàn */
+  side: 'buy' | 'sell' | 'cancel' | 'modify';
   code: string;
-  /** 종목명: 주문할 때 서버가 알던 이름 (stock-names.ts). 몰랐으면 없다. 예전 기록 줄에도 없다 */
+  /** Tên mã lúc server biết khi đặt (stock-names.ts). Không biết thì không có */
   name?: string;
-  /** 취소·정정에서 0 = 남은 수량 전부 */
+  /** Hủy/sửa: 0 = toàn bộ khối lượng còn lại */
   qty: number;
-  /** 매수·매도의 주문 유형. 취소·정정은 null */
+  /** Loại lệnh mua/bán. Hủy/sửa thì null */
   type: OrderType | null;
-  /** 정정에서는 새 가격 */
+  /** Với sửa: giá mới */
   price: number | null;
-  /** accepted = 키움 접수, rejected = 키움 거절, unknown = 응답을 못 받아 모름 */
+  /** accepted = DNSE tiếp nhận, rejected = DNSE từ chối, unknown = không nhận được trả lời nên không rõ */
   outcome: 'accepted' | 'rejected' | 'unknown';
-  /** 주문번호. 예약매수·예약매도는 예약번호 */
+  /** Mã lệnh */
   orderNo: string | null;
   message: string;
-  /** 취소·정정한 원래 주문번호. 예약취소는 취소한 예약번호 */
+  /** Mã lệnh gốc bị hủy/sửa */
   originalOrderNo?: string;
-  /** 예약주문의 등록일자 (키움 rgst_dt) */
-  registeredDate?: string;
 }
 
-export const ORDER_SIDES: readonly OrderEntry['side'][] = ['buy', 'sell', 'cancel', 'modify', 'reserve-buy', 'reserve-sell', 'reserve-cancel'];
+export const ORDER_SIDES: readonly OrderEntry['side'][] = ['buy', 'sell', 'cancel', 'modify'];
 export const ORDER_OUTCOMES: readonly OrderEntry['outcome'][] = ['accepted', 'rejected', 'unknown'];
 
-/** 주문 기록을 고르는 조건. 없는 칸은 가리지 않는다 */
+/** Điều kiện lọc nhật ký lệnh. Ô để trống không lọc */
 export interface OrderFilter {
   broker?: BrokerId;
   userId?: string;
   side?: OrderEntry['side'];
   outcome?: OrderEntry['outcome'];
-  /** 종목코드 (대문자). 같은 것만 */
+  /** Mã CK (hoa). Khớp chính xác */
   code?: string;
-  /** 종목명의 일부 (대소문자 가리지 않음). 종목 칸에 코드가 아닌 글자를 넣었을 때 */
+  /** Một phần tên mã (không phân biệt hoa thường). Khi ô mã nhận chữ không phải mã */
   stockName?: string;
 }
 
 /**
- * 관리 화면 주소의 조건 (broker, user, side, outcome, code). 아는 값이 아니면 그 조건은 없는 것으로 본다.
- * code 칸은 종목코드 모양(영문·숫자 6자)이면 코드로, 아니면 종목명의 일부로 읽는다
+ * Điều kiện từ địa chỉ màn hình quản trị (broker, user, side, outcome, code). Giá trị không biết coi như không có điều kiện đó.
+ * Ô code đọc là mã khi khớp mã trong danh mục niêm yết, không thì là một phần tên
  */
 export function parseOrderFilter(q: Record<string, string | undefined>): OrderFilter {
   const f: OrderFilter = {};
@@ -73,16 +69,17 @@ export function parseOrderFilter(q: Record<string, string | undefined>): OrderFi
   const outcome = pick(q.outcome, ORDER_OUTCOMES);
   if (outcome) f.outcome = outcome;
   const stock = (q.code ?? '').trim();
-  if (/^[0-9A-Za-z]{6}$/.test(stock)) f.code = stock.toUpperCase();
+  const upper = stock.toUpperCase();
+  if (/^[A-Z0-9]{3,10}$/.test(upper) && searchListing(upper)) f.code = upper;
   else if (stock && stock.length <= 40) f.stockName = stock;
   return f;
 }
 
-/** 종목코드로 지금 아는 종목명을 찾는 것 (기록 줄에 이름이 없을 때) */
+/** Tra tên mã đang biết theo mã (khi dòng nhật ký không có tên) */
 export type NameOf = (code: string) => string | undefined;
 
 function matches(o: OrderEntry, f: OrderFilter, nameOf: NameOf): boolean {
-  return (f.broker === undefined || (o.broker ?? 'kiwoom') === f.broker)
+  return (f.broker === undefined || (o.broker ?? 'dnse') === f.broker)
     && (f.userId === undefined || o.userId === f.userId)
     && (f.side === undefined || o.side === f.side)
     && (f.outcome === undefined || o.outcome === f.outcome)
@@ -102,14 +99,14 @@ export class OrderLog {
     appendFileSync(this.file, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
   }
 
-  /** 최신순 */
+  /** Mới nhất trước */
   recent(limit: number): OrderEntry[] {
     if (!existsSync(this.file)) return [];
     const lines = readFileSync(this.file, 'utf8').trim().split('\n').filter(Boolean);
     return lines.slice(-limit).reverse().map((l) => JSON.parse(l) as OrderEntry);
   }
 
-  /** 기록 전부 (오래된 것부터). 읽을 수 없는 줄은 건너뛴다 */
+  /** Toàn bộ nhật ký (cũ trước). Bỏ qua dòng không đọc được */
   private all(): OrderEntry[] {
     if (!existsSync(this.file)) return [];
     const entries: OrderEntry[] = [];
@@ -118,32 +115,32 @@ export class OrderLog {
       try {
         entries.push(JSON.parse(l) as OrderEntry);
       } catch {
-        // 읽을 수 없는 줄
+        // dòng không đọc được
       }
     }
     return entries;
   }
 
-  /** 사용자 한 명의 기록: 최신순으로 limit 건까지, 그리고 그 사용자의 전체 건수 */
+  /** Nhật ký của một user: mới nhất trước tới limit dòng, kèm tổng số dòng của user đó */
   forUser(userId: string, limit: number): { orders: OrderEntry[]; total: number } {
     const mine = this.all().filter((o) => o.userId === userId);
     return { orders: mine.slice(-limit).reverse(), total: mine.length };
   }
 
-  /** 조건에 맞는 기록: 최신순으로 limit 건까지, 그리고 맞는 것의 전체 건수. nameOf: 이름이 없는 줄의 종목명 (종목명 조건에 쓴다) */
+  /** Nhật ký khớp điều kiện: mới nhất trước tới limit, kèm tổng số khớp. nameOf: tên mã cho dòng không có tên (dùng khi lọc theo tên) */
   search(filter: OrderFilter, limit: number, nameOf: NameOf = () => undefined): { orders: OrderEntry[]; total: number } {
     const found = this.all().filter((o) => matches(o, filter, nameOf));
     return { orders: found.slice(-limit).reverse(), total: found.length };
   }
 
-  /** 기록에 나오는 사용자 (삭제된 사용자 포함). 이름은 가장 최근 기록의 것이고, 이름순 */
+  /** User xuất hiện trong nhật ký (kể cả đã xóa). Tên lấy của dòng mới nhất, xếp theo tên */
   users(): { id: string; name: string }[] {
     const names = new Map<string, string>();
     for (const o of this.all()) names.set(o.userId, o.userName);
-    return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+    return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
   }
 
-  /** 사용자 번호마다 기록 건수 (관리 화면의 사용자 카드) */
+  /** Số dòng nhật ký theo từng user (thẻ user màn hình quản trị) */
   countsByUser(): Map<string, number> {
     const counts = new Map<string, number>();
     for (const o of this.all()) counts.set(o.userId, (counts.get(o.userId) ?? 0) + 1);
@@ -151,8 +148,8 @@ export class OrderLog {
   }
 
   /**
-   * maxAgeMs 보다 오래된 기록을 지우고 지운 수를 돌려준다. 읽을 수 없는 줄은 건드리지 않는다.
-   * 읽기부터 바꿔 쓰기까지 await 가 없어서 그 사이 append 가 끼어들지 않는다
+   * Xóa nhật ký cũ hơn maxAgeMs, trả số dòng đã xóa. Dòng không đọc được giữ nguyên.
+   * Từ đọc tới ghi không có await nên append không chen giữa
    */
   pruneOlderThan(maxAgeMs: number, nowMs: number = Date.now()): number {
     if (!existsSync(this.file)) return 0;

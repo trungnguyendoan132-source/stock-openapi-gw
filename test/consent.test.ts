@@ -1,4 +1,4 @@
-/** 고지 동의 확인: 동의 없는 새 사용자 막기, 고지 버전이 바뀐 뒤 14일 유예와 그 뒤의 매수 차단, notice 필드 */
+/** Kiểm tra đồng ý thông báo: chặn user mới chưa đồng ý, gia hạn 14 ngày sau khi thông báo đổi và chặn mua sau đó, trường notice */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,28 +6,24 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Hono } from 'hono';
-import { Store, type User } from '../src/store.ts';
+import { Store, sha256, type User } from '../src/store.ts';
 import type { Broker } from '../src/brokers/types.ts';
-import { KIWOOM_NOTICE } from '../src/brokers/kiwoom/onboarding.ts';
-import { KiwoomClient } from '../src/brokers/kiwoom/client.ts';
+import { DNSE_NOTICE } from '../src/brokers/dnse/notice.ts';
 import { OrderLog } from '../src/audit.ts';
 import { createApp } from '../src/app.ts';
 import { KEY_TAKEN_MESSAGE } from '../src/auth.ts';
-import { keyFingerprint } from '../src/brokers/kiwoom/index.ts';
-import { addNotice } from '../src/consent.ts';
-import { NOTICE_CHANGED_AT, NOTICE_VERSION } from '../src/notice.ts';
-import { ENDPOINTS, FakeKiwoom, kiwoomOnly } from './helpers.ts';
+import { addNotice, BUY_BLOCKED_MESSAGE, CONSENT_REQUIRED_MESSAGE, NOTICE_TEXT } from '../src/consent.ts';
+import { bearer, dnseOnly, FAKE_ACCOUNT, FAKE_API_KEY, FakeDnse, fakeDnseDeps, seedOrderPipeline, vnOrderRow } from './helpers.ts';
 
-const KEY = 'APPKEY-1';
 const DAY = 86_400_000;
-const NEEDED = '책임 고지 동의가 필요합니다. 메일로 받은 링크에서 동의하세요.';
-const NOTICE = '책임 고지가 바뀌었습니다. 메일의 동의 링크에서 다시 동의해야 계속 매수할 수 있습니다.';
-const OLD = { version: '2026-01-01', at: '2026-01-02T00:00:00.000Z' };
-const CURRENT = { version: NOTICE_VERSION, at: '2026-12-11T00:00:00.000Z' };
-const IN_GRACE = NOTICE_CHANGED_AT + 3 * DAY;
-const AFTER_GRACE = NOTICE_CHANGED_AT + 15 * DAY;
-const BUY = { code: '005930', qty: 1, type: 'market', confirm: true };
-const RESERVE_BUY = { code: '005930', qty: 1, type: 'limit', price: 299000, confirm: true };
+const VERSION = DNSE_NOTICE.version;
+const CHANGED_AT = DNSE_NOTICE.changedAt;
+const OLD = { version: '2026-01-01', at: '2026-01-02T00:00:00.000Z', broker: 'dnse' as const };
+const CURRENT = { version: VERSION, at: '2026-12-21T00:00:00.000Z', broker: 'dnse' as const };
+const IN_GRACE = CHANGED_AT + 3 * DAY;
+const AFTER_GRACE = CHANGED_AT + 15 * DAY;
+const BUY = { code: 'HPG', qty: 100, type: 'market', confirm: true };
+const fp = (apiKey: string) => sha256(`dnse-api-key:${apiKey}`);
 
 interface Opts {
   consent?: User['consent'];
@@ -37,116 +33,121 @@ interface Opts {
 function setup(o: Opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'kb-consent-'));
   const store = new Store(join(dir, 'users.json'));
-  const fake = new FakeKiwoom();
+  const fake = new FakeDnse();
   const clock = { now: o.at ?? IN_GRACE };
   const orderLog = new OrderLog(join(dir, 'orders.jsonl'));
+  seedOrderPipeline(fake);
   const app = createApp({
-    store, brokers: kiwoomOnly({ client: new KiwoomClient(ENDPOINTS, fake.fetch), now: () => clock.now, fillCheckWaitsMs: [0, 0, 0] }), orderLog,
+    store, brokers: dnseOnly(fakeDnseDeps(fake, () => clock.now)), orderLog,
     admin: { verify: async () => null }, site: { publicOrigin: 'https://gw.test', serverIp: '127.0.0.1' },
     now: () => clock.now,
   });
-  const user = store.createUser({ name: '홍길동', mode: 'mock', permissions: ['info', 'balance', 'buy', 'sell'] });
+  const user = store.createUser({ name: 'Nguyễn Văn A', mode: 'real', permissions: ['info', 'balance', 'buy', 'sell'] });
   const { token } = store.redeemInvite(store.createInvite(user.id))!;
-  store.updateUser(user.id, { consent: o.consent ?? null, keyPin: keyFingerprint(KEY) });
-  const headers = { authorization: `Bearer ${token}.${KEY}.SECRET-1` };
+  store.updateUser(user.id, { consent: o.consent ?? null, keyPin: fp(FAKE_API_KEY) });
+  const headers = { authorization: bearer(token).get('authorization')! };
   const get = (path: string) => app.request(path, { headers });
-  const post = (path: string, body: unknown) =>
+  const post = async (path: string, body: unknown) =>
     app.request(path, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  return { app, store, fake, clock, user, get, post };
+  /** Lấy trading token (OTP) rồi mới đặt lệnh được */
+  const otp = () => post('/api/otp/verify', { otpType: 'email_otp', passcode: '123456' });
+  return { app, store, fake, clock, user, get, post, otp };
 }
 
-test('a new user without consent gets 403 on every /api route, Kiwoom is not asked and the handler does not run', async () => {
+test('user mới chưa đồng ý bị 403 ở mọi route /api, DNSE không bị hỏi và handler không chạy', async () => {
   const s = setup();
   for (const [method, path] of [['GET', '/api/me'], ['GET', '/api/balance'], ['POST', '/api/orders/sell'], ['POST', '/api/orders/buy']]) {
     const r = method === 'GET' ? await s.get(path) : await s.post(path, BUY);
     assert.equal(r.status, 403, path);
-    assert.deepEqual(await r.json(), { error: NEEDED }, path);
+    assert.deepEqual(await r.json(), { error: CONSENT_REQUIRED_MESSAGE }, path);
   }
   assert.equal(s.fake.apiCalls().length, 0);
 });
 
-test('a user who consented to the current version gets no notice', async () => {
+test('user đồng ý phiên bản hiện tại thì không có notice', async () => {
   const s = setup({ consent: CURRENT, at: AFTER_GRACE });
   const r = await s.get('/api/me');
   assert.equal(r.status, 200);
   assert.equal('notice' in ((await r.json()) as object), false);
+  await s.otp();
   assert.equal((await s.post('/api/orders/buy', BUY)).status, 200);
 });
 
-test('an old consent version inside the 14 days: everything works and every JSON response carries the notice', async () => {
+test('đồng ý phiên bản cũ trong 14 ngày: mọi thứ chạy và mọi response JSON đính notice', async () => {
   const s = setup({ consent: OLD });
   const me = await s.get('/api/me');
   assert.equal(me.status, 200);
-  assert.equal(((await me.json()) as { notice: string }).notice, NOTICE);
+  assert.equal(((await me.json()) as { notice: string }).notice, NOTICE_TEXT);
+  await s.otp();
   const bought = await s.post('/api/orders/buy', BUY);
   assert.equal(bought.status, 200);
   const body = (await bought.json()) as { outcome: string; notice: string };
   assert.equal(body.outcome, 'accepted');
-  assert.equal(body.notice, NOTICE);
-  // 오류 응답에도
-  const bad = await s.get('/api/stocks/xyz');
+  assert.equal(body.notice, NOTICE_TEXT);
+  // response lỗi cũng vậy
+  const bad = await s.get('/api/stocks/x');
   assert.equal(bad.status, 400);
   const badBody = (await bad.json()) as { error: string; notice: string };
   assert.ok(badBody.error);
-  assert.equal(badBody.notice, NOTICE);
+  assert.equal(badBody.notice, NOTICE_TEXT);
   const unknown = await s.get('/api/nothing-here');
   assert.equal(unknown.status, 404);
-  assert.equal(((await unknown.json()) as { notice: string }).notice, NOTICE);
+  assert.equal(((await unknown.json()) as { notice: string }).notice, NOTICE_TEXT);
   assert.equal(me.headers.get('content-type')?.startsWith('application/json'), true);
 });
 
-test('the grace period is 14 days from NOTICE_CHANGED_AT, measured with the injected clock', async () => {
-  const s = setup({ consent: OLD, at: NOTICE_CHANGED_AT + 14 * DAY - 1 });
-  assert.equal((await s.post('/api/orders/buy', BUY)).status, 200, 'the last millisecond is still grace');
-  s.clock.now = NOTICE_CHANGED_AT + 14 * DAY;
-  assert.equal((await s.post('/api/orders/buy', { ...BUY, qty: 2 })).status, 403);
+test('gia hạn 14 ngày từ changedAt, đo bằng đồng hồ nạp vào', async () => {
+  const s = setup({ consent: OLD, at: CHANGED_AT + 14 * DAY - 1 });
+  await s.otp();
+  assert.equal((await s.post('/api/orders/buy', BUY)).status, 200, 'mili giây cuối vẫn còn gia hạn');
+  s.clock.now = CHANGED_AT + 14 * DAY;
+  assert.equal((await s.post('/api/orders/buy', { ...BUY, qty: 200 })).status, 403);
 });
 
-test('after the grace period only buy and reserve-buy are blocked; the notice stays on everything else', async () => {
+test('hết gia hạn chỉ chặn mua; notice vẫn đính vào mọi thứ khác', async () => {
   const s = setup({ consent: OLD, at: AFTER_GRACE });
   const buy = await s.post('/api/orders/buy', BUY);
   assert.equal(buy.status, 403);
   const buyBody = (await buy.json()) as { error: string; notice: string };
-  assert.match(buyBody.error, /고지 동의가 필요해 매수가 막혔습니다/);
-  assert.match(buyBody.error, /동의 링크/);
-  assert.equal(buyBody.notice, NOTICE);
-  const reserve = await s.post('/api/reservations/buy', RESERVE_BUY);
-  assert.equal(reserve.status, 403);
-  assert.match(((await reserve.json()) as { error: string }).error, /매수가 막혔습니다/);
-  assert.equal(s.fake.apiCalls().length, 0, 'a blocked buy never reaches Kiwoom');
+  assert.equal(buyBody.error, BUY_BLOCKED_MESSAGE);
+  assert.match(buyBody.error, /link trong email/);
+  assert.equal(buyBody.notice, NOTICE_TEXT);
+  assert.equal(s.fake.apiCalls().length, 0, 'mua bị chặn không bao giờ tới DNSE');
 
+  await s.otp();
   const sell = await s.post('/api/orders/sell', BUY);
   assert.equal(sell.status, 200);
-  assert.equal(((await sell.json()) as { notice: string }).notice, NOTICE);
+  assert.equal(((await sell.json()) as { notice: string }).notice, NOTICE_TEXT);
   for (const path of ['/api/me', '/api/balance', '/api/orders/open']) {
     const r = await s.get(path);
     assert.equal(r.status, 200, path);
-    assert.equal(((await r.json()) as { notice: string }).notice, NOTICE, path);
+    assert.equal(((await r.json()) as { notice: string }).notice, NOTICE_TEXT, path);
   }
-  assert.equal((await s.post('/api/orders/cancel', { orderNo: '1', code: '005930', confirm: true })).status, 200);
+  // lệnh còn mở mới hủy được — ghi đè trạng thái về pending
+  s.fake.stub(`/accounts/${FAKE_ACCOUNT}/orders/123456`, { body: vnOrderRow('123456', 'HPG', { orderStatus: 'pending', fillQuantity: 0, leaveQuantity: 100 }) });
+  assert.equal((await s.post('/api/orders/cancel', { orderNo: '123456', code: 'HPG', confirm: true })).status, 200);
 });
 
-test('a suspended user or a key pinned to someone else beats the consent answer', async () => {
+test('user bị đình chỉ hoặc key ghim cho người khác thắng câu trả lời đồng ý', async () => {
   const suspended = setup();
   suspended.store.updateUser(suspended.user.id, { status: 'suspended' });
   const sus = await suspended.get('/api/me');
   assert.equal(sus.status, 403);
-  assert.match(((await sus.json()) as { error: string }).error, /정지/);
+  assert.match(((await sus.json()) as { error: string }).error, /đình chỉ/);
 
-  // 묶기가 동의보다 먼저: 다른 사용자에게 묶인 키로 온 첫 요청은 동의가 없어도 그 키의 403
+  // ghim trước đồng ý: request đầu bằng key đã ghim cho user khác là 403 của key đó dù chưa đồng ý
   const taken = setup();
   taken.store.updateUser(taken.user.id, { keyPin: null });
-  const holder = taken.store.createUser({ name: '다른 사용자', mode: 'mock', permissions: ['info'] });
-  taken.store.updateUser(holder.id, { keyPin: keyFingerprint(KEY) });
+  const holder = taken.store.createUser({ name: 'user khác', mode: 'real', permissions: ['info'] });
+  taken.store.updateUser(holder.id, { keyPin: fp(FAKE_API_KEY) });
   const r = await taken.get('/api/me');
   assert.equal(r.status, 403);
-  assert.equal(((await r.json()) as { error: string }).error, KEY_TAKEN_MESSAGE.replace('키움', '증권사'), 'me does not name the broker');
+  assert.equal(((await r.json()) as { error: string }).error, KEY_TAKEN_MESSAGE);
 });
 
-test('addNotice only rewrites JSON objects: text, arrays, empty and broken bodies pass through untouched', async () => {
-  const user = { id: 'u', broker: 'kiwoom', consent: OLD } as User;
-  // addNotice 는 사용자의 증권사(c.get('broker'))의 고지와 비교한다: 키움 고지를 그대로 준다
-  const broker = { id: 'kiwoom', notice: KIWOOM_NOTICE } as Broker;
+test('addNotice chỉ viết lại object JSON: text, mảng, body rỗng và hỏng đi nguyên vẹn', async () => {
+  const user = { id: 'u', broker: 'dnse', consent: OLD } as User;
+  const broker = { id: 'dnse', notice: DNSE_NOTICE } as Broker;
   const app = new Hono<{ Variables: { user: User; broker: Broker } }>();
   app.use('*', addNotice());
   app.use('*', async (c, next) => { c.set('user', user); c.set('broker', broker); await next(); });
@@ -160,7 +161,7 @@ test('addNotice only rewrites JSON objects: text, arrays, empty and broken bodie
 
   const object = await app.request('/object');
   assert.equal(object.status, 201);
-  assert.deepEqual(await object.json(), { a: 1, notice: NOTICE });
+  assert.deepEqual(await object.json(), { a: 1, notice: NOTICE_TEXT });
   assert.equal(await (await app.request('/array')).text(), '[1,2]');
   const text = await app.request('/text');
   assert.equal(await text.text(), '{"a":1}');
@@ -173,25 +174,26 @@ test('addNotice only rewrites JSON objects: text, arrays, empty and broken bodie
   assert.equal(await (await app.request('/null')).text(), 'null');
 });
 
-test('the notice and the privacy page say the app key fingerprint (SHA-256) is stored, in a new notice version', async () => {
-  const { NOTICE_ITEMS, PRIVACY_ITEMS } = await import('../src/notice.ts');
-  const transit = NOTICE_ITEMS.find((n) => n.id === 'transit')?.text ?? '';
-  assert.match(transit, /키 원문은 저장하지 않지만, 앱 키의 지문\(SHA-256 해시\)은 저장하고/);
-  assert.ok(!transit.includes('키는 저장하지 않지만'));
-  const collected = PRIVACY_ITEMS.find((p) => p.title === '수집하는 정보')?.text ?? '';
-  assert.match(collected, /키움 앱 키의 지문\(SHA-256 해시/);
-  assert.equal(NOTICE_VERSION, '2026-12-13');
-  assert.equal(NOTICE_CHANGED_AT, Date.parse('2026-12-13T00:00:00+09:00'));
+test('thông báo và trang privacy nói server lưu vân tay key (SHA-256), trong phiên bản thông báo mới', async () => {
+  const transit = DNSE_NOTICE.items.find((n) => n.id === 'transit')?.text ?? '';
+  assert.match(transit, /vân tay SHA-256/);
+  assert.match(transit, /không lưu key thô/i);
+  const { PRIVACY_ITEMS } = await import('../src/notice.ts');
+  const collected = PRIVACY_ITEMS.find((p) => p.title === 'Thông tin thu thập')?.text ?? '';
+  assert.match(collected, /vân tay SHA-256 của DNSE api_key/);
+  assert.equal(VERSION, '2026-12-21');
+  assert.equal(CHANGED_AT, Date.parse('2026-12-21T00:00:00+07:00'));
 });
 
-test('the privacy page names the Toss fingerprint too (client_id, SHA-256), as a case that holds on a Kiwoom-only server', async () => {
-  const { PRIVACY_ITEMS } = await import('../src/notice.ts');
-  const collected = PRIVACY_ITEMS.find((p) => p.title === '수집하는 정보')?.text ?? '';
-  assert.match(collected, /키움 앱 키의 지문\(SHA-256 해시, 키 원문과 시크릿 키는 저장하지 않음\) 또는 토스증권을 쓰는 경우 client_id 의 지문\(SHA-256 해시, client_id 원문과 client_secret 은 저장하지 않음\)/);
+test('trang privacy nói trading token chỉ giữ trong bộ nhớ và OTP không lưu', async () => {
+  const transit = DNSE_NOTICE.items.find((n) => n.id === 'transit')?.text ?? '';
+  assert.match(transit, /Trading token.*bộ nhớ/);
+  const otp = DNSE_NOTICE.items.find((n) => n.id === 'otp')?.text ?? '';
+  assert.match(otp, /không bao giờ được lưu/);
 });
 
-test('the privacy page lists the chosen broker among the collected items, next to the wished mode and features (stored per user and per application)', async () => {
-  const { PRIVACY_ITEMS } = await import('../src/notice.ts');
-  const collected = PRIVACY_ITEMS.find((p) => p.title === '수집하는 정보')?.text ?? '';
-  assert.match(collected, /^메일 주소, 이름, 증권사, 희망 모드·기능, 신청 사유/);
+test('thông báo nói rõ mọi lệnh đều là lệnh thật (DNSE không có mô phỏng)', async () => {
+  const real = DNSE_NOTICE.items.find((n) => n.id === 'real-only')?.text ?? '';
+  assert.match(real, /LỆNH THẬT/);
+  assert.match(real, /tiền thật/);
 });

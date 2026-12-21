@@ -1,22 +1,24 @@
 /**
- * 종목코드 → 종목명. 중계 서버는 증권사 키를 갖고 있지 않아 스스로 조회하지 못한다.
- * 그래서 사용자의 조회 응답(현재가, 잔고, 종목 검색)이 지나갈 때 거기 있는 코드와 이름을 배워 둔다 (증권사에 더 묻지 않는다).
- * 쓰는 곳: 주문 기록에 이름을 같이 적을 때, 관리 화면이 이름을 보여 줄 때. 아무도 조회한 적 없는 종목은 이름이 없다
+ * Mã chứng khoán → tên mã. Relay không có key riêng nên không tự tra cứu thêm được —
+ * học tên từ response đi ngang (giá, danh mục, tìm mã) của user. Tra tên ưu tiên:
+ * bản đồ đã học → danh mục niêm yết nhúng sẵn (brokers/dnse/listing.ts — mọi mã VN đều có sẵn tên).
+ * Dùng khi: ghi tên vào nhật ký lệnh, màn hình quản trị hiển thị.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { searchListing } from './brokers/dnse/listing.ts';
 
-/** 종목코드: 영문 대문자·숫자 6자 (지수 001, 업종·테마 코드는 길이가 달라 걸러진다) */
-const CODE = /^[0-9A-Z]{6}$/;
-const NAME_MAX = 60;
-/** 응답을 얼마나 깊이 볼지 (현재가는 1, 잔고의 보유 종목은 3) */
+/** Mã TTCK Việt Nam: chữ hoa/số 3~10 ký tự, có ít nhất một chữ cái (HPG, VNM, FUEVFVND…). Mã lệnh thuần số bị loại */
+const CODE = /^(?=.*[A-Z])[A-Z0-9]{3,10}$/;
+const NAME_MAX = 80;
+/** Độ sâu đào vào response (giá là 1, danh mục holdings là 3) */
 const DEPTH = 5;
 
 export class StockNames {
   private readonly file: string | undefined;
   private readonly names = new Map<string, string>();
 
-  /** file 이 없으면 메모리에만 둔다 */
+  /** Không có file thì chỉ giữ trong bộ nhớ */
   constructor(file?: string) {
     this.file = file;
     if (!file || !existsSync(file)) return;
@@ -25,15 +27,16 @@ export class StockNames {
       if (data === null || typeof data !== 'object' || Array.isArray(data)) return;
       for (const [code, name] of Object.entries(data)) this.take(code, name);
     } catch {
-      // 읽을 수 없는 파일: 빈 채로 시작해 다시 배운다
+      // File không đọc được: bắt đầu rỗng rồi học lại
     }
   }
 
+  /** Tên của mã: bản đồ học được trước, không có thì danh mục niêm yết nhúng */
   get(code: string): string | undefined {
-    return this.names.get(code);
+    return this.names.get(code) ?? searchListing(code)?.name;
   }
 
-  /** 응답에서 {code, name} 이 함께 있는 곳을 찾아 배우고, 받은 값을 그대로 돌려준다. 새로 배운 것이 있을 때만 파일을 쓴다 */
+  /** Học các cặp {code, name} trong response và trả nguyên giá trị nhận vào. Chỉ ghi file khi học được cái mới */
   learnFrom<T>(value: T): T {
     if (this.walk(value, DEPTH)) this.save();
     return value;
@@ -48,11 +51,13 @@ export class StockNames {
     }
     const o = v as Record<string, unknown>;
     changed = this.take(o.code, o.name);
+    // DNSE hay dùng symbol/shortName thay code/name
+    if (!changed) changed = this.take(o.symbol, o.name ?? o.shortName);
     for (const x of Object.values(o)) changed = this.walk(x, depth - 1) || changed;
     return changed;
   }
 
-  /** 종목코드와 쓸 수 있는 이름이면 넣고, 바뀐 것이 있으면 true */
+  /** Mã hợp lệ và tên dùng được thì nhận, có thay đổi thì true. Không ghi đè tên danh mục đã có sẵn bằng chính nó */
   private take(code: unknown, name: unknown): boolean {
     if (typeof code !== 'string' || typeof name !== 'string' || !CODE.test(code)) return false;
     const n = name.trim();
@@ -69,7 +74,7 @@ export class StockNames {
       writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.names)), { mode: 0o600 });
       renameSync(tmp, this.file);
     } catch {
-      // 종목명은 보여 주려고 두는 것이다. 못 써도 조회·주문의 답은 그대로 나간다 (메모리에는 남는다)
+      // Tên mã chỉ để hiển thị. Không ghi được thì response tra cứu/lệnh vẫn ra bình thường (bộ nhớ vẫn còn)
     }
   }
 }

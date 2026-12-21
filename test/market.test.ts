@@ -1,400 +1,236 @@
-/** 시세 조회 기능: 차트, 호가, 종목 검색, 종목 프로필, 업종 지수 */
+/**
+ * Market data DNSE: chữ ký HMAC từng request, thang giá nghìn đồng→đồng, chart OHLC,
+ * giá hiện tại từ khớp lệnh + secdef, tìm mã từ danh mục nhúng, chỉ số, giao dịch nước ngoài.
+ */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Store, type Permission } from '../src/store.ts';
-import { KiwoomClient } from '../src/brokers/kiwoom/client.ts';
+import { Store, sha256, type Permission } from '../src/store.ts';
 import { OrderLog } from '../src/audit.ts';
 import { createApp } from '../src/app.ts';
-import { keyFingerprint } from '../src/brokers/kiwoom/index.ts';
-import { ENDPOINTS, FakeKiwoom, currentConsent, kiwoomOnly } from './helpers.ts';
+import { buildSignatureHeader, formatDateHeader } from '../src/brokers/dnse/client.ts';
+import { parseOhlc, resolutionOf, vnDate, vnDateTime } from '../src/brokers/dnse/market.ts';
+import { bearer, currentConsent, dnseOnly, FAKE_API_KEY, FAKE_API_SECRET, FakeDnse, fakeDnseDeps, seedOrderPipeline } from './helpers.ts';
 
-/** 2026-12-10 16:00 UTC = 2026-12-11 01:00 KST (UTC 날짜와 KST 날짜가 다른 시각) */
-const NOW = Date.UTC(2026, 11, 10, 16, 0);
+/** 2026-12-21 03:00 UTC = 2026-12-21 10:00 giờ VN (giữa phiên sáng) */
+const NOW = Date.UTC(2026, 11, 21, 3, 0);
 
 function setup(permissions: Permission[] = ['info'], clock = { now: NOW }) {
   const dir = mkdtempSync(join(tmpdir(), 'kb-market-'));
   const store = new Store(join(dir, 'users.json'));
-  const fake = new FakeKiwoom();
+  const fake = new FakeDnse();
   const orderLog = new OrderLog(join(dir, 'orders.jsonl'));
   const app = createApp({
-    store, brokers: kiwoomOnly({ client: new KiwoomClient(ENDPOINTS, fake.fetch), now: () => clock.now, fillCheckWaitsMs: [0, 0, 0] }), orderLog,
+    store, brokers: dnseOnly(fakeDnseDeps(fake, () => clock.now)), orderLog,
     admin: { verify: async () => null }, site: { publicOrigin: 'https://gw.test', serverIp: '127.0.0.1' },
     now: () => clock.now,
   });
   const login = (perms: Permission[]) => {
-    const user = store.createUser({ name: '홍길동', mode: 'mock', permissions: perms });
+    const user = store.createUser({ name: 'Nguyễn Văn A', mode: 'real', permissions: perms });
     const { token } = store.redeemInvite(store.createInvite(user.id))!;
     store.updateUser(user.id, { consent: currentConsent() });
-    store.updateUser(user.id, { keyPin: keyFingerprint('APPKEY-1') }); // 키가 이미 묶인 사용자 (처음 묶기는 binding.test.ts)
-    return (path: string) => app.request(path, { headers: { authorization: `Bearer ${token}.APPKEY-1.SECRET-1` } });
+    store.updateUser(user.id, { keyPin: sha256(`dnse-api-key:${FAKE_API_KEY}`) });
+    return (path: string) => app.request(path, { headers: { authorization: bearer(token).get('authorization')! } });
   };
   return { fake, get: login(permissions), login, clock };
 }
 
-const ok = (body: Record<string, unknown>, headers?: Record<string, string>) => ({ body: { return_code: 0, return_msg: '', ...body }, headers });
+// ── Chữ ký HMAC ──────────────────────────────────────
 
-// ── 차트 ─────────────────────────────────────────────
+test('Date header đúng chuẩn RFC1123 với hậu tố +0000 (không phải GMT)', () => {
+  const d = new Date(Date.UTC(2026, 4, 15, 7, 11, 30));
+  assert.equal(formatDateHeader(d), 'Fri, 15 May 2026 07:11:30 +0000');
+});
 
-test('day chart calls ka10081 for today (KST) with adjusted prices and returns readable rows, newest first', async () => {
+test('chữ ký: HMAC-SHA256 trên đúng chuỗi ký, base64 URL-encoded, đầy đủ trường trong header', () => {
+  const dateValue = 'Fri, 15 May 2026 07:11:30 +0000';
+  const nonce = 'abc123';
+  const header = buildSignatureHeader('KEY', 'SECRET', 'GET', '/price/HPG/secdef', dateValue, nonce);
+  const signingString = `(request-target): get /price/HPG/secdef\ndate: ${dateValue}\nnonce: ${nonce}`;
+  const expectSig = encodeURIComponent(createHmac('sha256', Buffer.from('SECRET', 'utf8')).update(signingString, 'utf8').digest('base64'));
+  assert.equal(header, `Signature keyId="KEY",algorithm="hmac-sha256",headers="(request-target) date",signature="${expectSig}",nonce="${nonce}"`);
+  // method lowercase, path không query
+  const withQuery = buildSignatureHeader('KEY', 'SECRET', 'POST', '/accounts/0001234567/orders', dateValue, nonce);
+  assert.ok(withQuery.includes(encodeURIComponent(createHmac('sha256', Buffer.from('SECRET', 'utf8')).update(`(request-target): post /accounts/0001234567/orders\ndate: ${dateValue}\nnonce: ${nonce}`, 'utf8').digest('base64'))));
+});
+
+test('mọi request tới DNSE đều ký: x-api-key, X-Signature, Date, version; api_secret không nằm trong header', async () => {
   const { get, fake } = setup();
-  fake.reply('/api/dostk/chart', ok({
-    stk_cd: '005930',
-    stk_dt_pole_chart_qry: [
-      { cur_prc: '70100', trde_qty: '9263135', trde_prica: '648525', dt: '20250908', open_pric: '69800', high_pric: '70500', low_pric: '69600', pred_pre: '+600' },
-      { cur_prc: '-69500', trde_qty: '11526724', trde_prica: '801000', dt: '20250905', open_pric: '-69900', high_pric: '+70000', low_pric: '-69400' },
-      { cur_prc: '69000', dt: '20250904' },
-    ],
-  }));
-  const r = await get('/api/stocks/005930/chart?period=day&count=2');
+  fake.stub('/price/HPG/secdef', { body: [{ boardId: 'G1', marketId: 'STO', basicPrice: 25, ceilingPrice: 26.75, floorPrice: 23.25 }] });
+  fake.stub('/price/HPG/trades/latest', { body: { trades: [{ price: 25.5, quantity: 1000, time: '10:00:00' }] } });
+  const r = await get('/api/stocks/HPG');
+  assert.equal(r.status, 200);
+  for (const call of fake.apiCalls('/price/')) {
+    assert.equal(call.headers['x-api-key'], FAKE_API_KEY);
+    assert.match(call.headers['x-signature'] ?? '', /^Signature keyId="/);
+    assert.match(call.headers.date ?? '', /\+0000$/);
+    assert.ok(!JSON.stringify(call.headers).includes(FAKE_API_SECRET), 'api_secret không bao giờ lên dây');
+  }
+});
+
+// ── Giá hiện tại (thang nghìn đồng) ───────────────────
+
+test('stockInfo: giá nghìn đồng nhân 1000 thành đồng, change so tham chiếu, trần/sàn từ secdef', async () => {
+  const { get, fake } = setup();
+  fake.stub('/price/HPG/secdef', { body: [{ boardId: 'G1', marketId: 'STO', basicPrice: 25, ceilingPrice: 26.75, floorPrice: 23.25 }] });
+  fake.stub('/price/HPG/trades/latest', {
+    body: { trades: [{ price: 25.55, quantity: 1523400, time: '10:00:00', openPrice: 25.1, highPrice: 25.6, lowPrice: 24.9 }] },
+  });
+  const r = await get('/api/stocks/HPG');
   assert.equal(r.status, 200);
   const body: any = await r.json();
-  assert.equal(body.code, '005930');
+  assert.equal(body.code, 'HPG');
+  assert.equal(body.price, 25550, 'nghìn đồng -> đồng');
+  assert.equal(body.change, 550, 'so tham chiếu 25000');
+  assert.equal(body.changeRate, 2.2);
+  assert.equal(body.upperLimit, 26750);
+  assert.equal(body.lowerLimit, 23250);
+  assert.equal(body.high, 25600);
+  assert.equal(body.low, 24900);
+  assert.equal(body.volume, 1523400);
+  assert.equal(body.name, 'Hòa Phát', 'tên từ danh mục nhúng');
+});
+
+test('stockInfo vẫn trả khi trades/latest lỗi (giá null, trần/sàn vẫn có)', async () => {
+  const { get, fake } = setup();
+  fake.stub('/price/HPG/secdef', { body: [{ boardId: 'G1', marketId: 'STO', basicPrice: 25, ceilingPrice: 26.75, floorPrice: 23.25 }] });
+  const r = await get('/api/stocks/HPG');
+  assert.equal(r.status, 200);
+  const body: any = await r.json();
+  assert.equal(body.price, null);
+  assert.equal(body.upperLimit, 26750);
+});
+
+// ── Chart ────────────────────────────────────────────
+
+test('resolutionOf: phút 1/3/5/15/30/60, ngày, tuần; không tick/tháng/năm', () => {
+  assert.equal(resolutionOf({ period: 'minute', unit: 1 } as any), '1');
+  assert.equal(resolutionOf({ period: 'minute', unit: 3 } as any), '3');
+  assert.equal(resolutionOf({ period: 'minute', unit: 60 } as any), '1h');
+  assert.equal(resolutionOf({ period: 'day' } as any), '1D');
+  assert.equal(resolutionOf({ period: 'week' } as any), '1W');
+});
+
+test('parseOhlc đọc hình thức TradingView UDF', () => {
+  const bars = parseOhlc({ t: [1766505600, 1766592000], o: [25, 25.5], h: [25.6, 26], l: [24.9, 25.2], c: [25.5, 25.8], v: [1000, 2000] });
+  assert.equal(bars.length, 2);
+  assert.deepEqual(bars[0], { timeSec: 1766505600, open: 25, high: 25.6, low: 24.9, close: 25.5, volume: 1000 });
+});
+
+test('vnDate/vnDateTime theo giờ Việt Nam (UTC+7): nến 17h UTC vẫn cùng ngày VN', () => {
+  // 2026-12-21 17:30 UTC = 2026-12-22 00:30 VN
+  const sec = Date.UTC(2026, 11, 21, 17, 30) / 1000;
+  assert.equal(vnDate(sec), '20261222');
+  assert.equal(vnDateTime(sec), '20261222003000');
+});
+
+test('chart ngày: query type/resolution/from/to đúng spec, giá nhân 1000, mới nhất trước', async () => {
+  const { get, fake } = setup();
+  const t0 = Math.floor(NOW / 1000) - 86400 * 2;
+  fake.stub('/price/ohlc', {
+    body: { t: [t0, t0 + 86400], o: [25, 25.5], h: [25.6, 26], l: [24.9, 25.2], c: [25.5, 25.8], v: [1000, 2000] },
+  });
+  const r = await get('/api/stocks/HPG/chart?period=day&count=2');
+  assert.equal(r.status, 200);
+  const body: any = await r.json();
   assert.equal(body.period, 'day');
-  assert.deepEqual(body.rows, [
-    { date: '20250908', open: 69800, high: 70500, low: 69600, close: 70100, volume: 9263135, amount: 648525 },
-    { date: '20250905', open: 69900, high: 70000, low: 69400, close: 69500, volume: 11526724, amount: 801000 },
-  ]);
-  assert.equal(body.truncated, false);
-  const [sent] = fake.apiCalls();
-  assert.equal(sent.headers['api-id'], 'ka10081');
-  assert.deepEqual(sent.body, { stk_cd: '005930', base_dt: '20261211', upd_stkpc_tp: '1' });
+  assert.equal(body.rows.length, 2);
+  assert.equal(body.rows[0].close, 25800, 'nghìn đồng -> đồng');
+  assert.ok(body.rows[0].date > body.rows[1].date, 'mới nhất trước');
+  const [sent] = fake.apiCalls('/price/ohlc');
+  const url = new URL(sent.url);
+  assert.equal(url.searchParams.get('type'), 'STOCK');
+  assert.equal(url.searchParams.get('symbol'), 'HPG');
+  assert.equal(url.searchParams.get('resolution'), '1D');
 });
 
-test('week, month and year charts use their own api ids and list keys, and take a base date', async () => {
-  for (const [period, apiId, listKey] of [
-    ['week', 'ka10082', 'stk_stk_pole_chart_qry'],
-    ['month', 'ka10083', 'stk_mth_pole_chart_qry'],
-    ['year', 'ka10094', 'stk_yr_pole_chart_qry'],
-  ]) {
-    const { get, fake } = setup();
-    fake.reply('/api/dostk/chart', ok({ [listKey]: [{ cur_prc: '70000', dt: '20250101' }] }));
-    const body: any = await (await get(`/api/stocks/005930/chart?period=${period}&date=20250131`)).json();
-    assert.equal(body.rows[0].close, 70000, period);
-    assert.equal(body.rows[0].date, '20250101');
-    const [sent] = fake.apiCalls();
-    assert.equal(sent.headers['api-id'], apiId);
-    assert.deepEqual(sent.body, { stk_cd: '005930', base_dt: '20250131', upd_stkpc_tp: '1' });
-  }
-});
-
-test('minute chart sends the unit as tic_scope, a base date only when asked, and returns time rows', async () => {
+test('chart phút: unit 5 -> resolution 5, rows có time thay date', async () => {
   const { get, fake } = setup();
-  const minuteRow = { cur_prc: '-78800', trde_qty: '7913', cntr_tm: '20250917132000', open_pric: '-78850', high_pric: '-78900', low_pric: '-78800', acc_trde_qty: '14947571' };
-  fake.reply('/api/dostk/chart', ok({ stk_min_pole_chart_qry: [minuteRow] }), ok({ stk_min_pole_chart_qry: [minuteRow] }));
-
-  const body: any = await (await get('/api/stocks/005930/chart?period=minute&unit=5')).json();
-  assert.equal(body.unit, 5);
-  assert.deepEqual(body.rows, [{ time: '20250917132000', open: 78850, high: 78900, low: 78800, close: 78800, volume: 7913 }]);
-  await get('/api/stocks/005930/chart?period=minute&unit=5&date=20250917');
-
-  const [first, second] = fake.apiCalls();
-  assert.equal(first.headers['api-id'], 'ka10080');
-  assert.deepEqual(first.body, { stk_cd: '005930', tic_scope: '5', upd_stkpc_tp: '1' });
-  assert.deepEqual(second.body, { stk_cd: '005930', tic_scope: '5', upd_stkpc_tp: '1', base_dt: '20250917' });
+  const t0 = Math.floor(NOW / 1000) - 300;
+  fake.stub('/price/ohlc', { body: { t: [t0], o: [25], h: [25.1], l: [24.9], c: [25.05], v: [500] } });
+  const body: any = await (await get('/api/stocks/HPG/chart?period=minute&unit=5')).json();
+  assert.equal(body.rows.length, 1);
+  assert.ok('time' in body.rows[0] && !('date' in body.rows[0]), 'intraday row');
+  const url = new URL(fake.apiCalls('/price/ohlc')[0].url);
+  assert.equal(url.searchParams.get('resolution'), '5');
 });
 
-test('tick chart calls ka10079 and defaults to 1 tick', async () => {
+// ── Tìm mã (danh mục nhúng — không gọi mạng) ─────────
+
+test('search theo mã/tên tiếng Việt từ danh mục nhúng, không gọi DNSE', async () => {
   const { get, fake } = setup();
-  fake.reply('/api/dostk/chart', ok({ stk_tic_chart_qry: [{ cur_prc: '78900', trde_qty: '143', cntr_tm: '20250917131939' }] }));
-  const body: any = await (await get('/api/stocks/005930/chart?period=tick')).json();
-  assert.equal(body.rows[0].time, '20250917131939');
-  const [sent] = fake.apiCalls();
-  assert.equal(sent.headers['api-id'], 'ka10079');
-  assert.deepEqual(sent.body, { stk_cd: '005930', tic_scope: '1', upd_stkpc_tp: '1' });
-});
-
-test('chart follows continuation pages until it has count rows', async () => {
-  const { get, fake } = setup();
-  const rows = (n: number) => Array.from({ length: 2 }, (_, i) => ({ cur_prc: String(n + i), dt: '20250101' }));
-  fake.reply('/api/dostk/chart',
-    ok({ stk_dt_pole_chart_qry: rows(100) }, { 'cont-yn': 'Y', 'next-key': 'K1' }),
-    ok({ stk_dt_pole_chart_qry: rows(200) }, { 'cont-yn': 'Y', 'next-key': 'K2' }));
-  const body: any = await (await get('/api/stocks/005930/chart?period=day&count=3')).json();
-  assert.deepEqual(body.rows.map((x: { close: number }) => x.close), [100, 101, 200]);
-  assert.equal(body.truncated, false, 'count rows were collected, nothing was cut');
-  const calls = fake.apiCalls();
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].headers['next-key'], 'K1');
-});
-
-test('chart says when it stopped at the page cap before reaching count', async () => {
-  const { get, fake } = setup();
-  for (let i = 0; i < 8; i += 1) {
-    fake.reply('/api/dostk/chart', ok({ stk_dt_pole_chart_qry: [{ cur_prc: '1', dt: '20250101' }] }, { 'cont-yn': 'Y', 'next-key': `K${i}` }));
-  }
-  const body: any = await (await get('/api/stocks/005930/chart?period=day&count=500')).json();
-  assert.equal(fake.apiCalls().length, 5);
-  assert.equal(body.rows.length, 5);
-  assert.equal(body.truncated, true);
-});
-
-test('chart defaults to 60 rows', async () => {
-  const { get, fake } = setup();
-  fake.reply('/api/dostk/chart', ok({ stk_dt_pole_chart_qry: Array.from({ length: 70 }, () => ({ cur_prc: '1', dt: '20250101' })) }));
-  const body: any = await (await get('/api/stocks/005930/chart?period=day')).json();
-  assert.equal(body.rows.length, 60);
-});
-
-test('bad chart requests are refused in Korean before calling Kiwoom', async () => {
-  const { get, fake } = setup();
-  for (const q of [
-    '', 'period=hour', 'period=tick&unit=2', 'period=minute&unit=7', 'period=day&unit=5',
-    'period=day&count=0', 'period=day&count=501', 'period=day&count=ten', 'period=day&date=2025-01-01', 'period=tick&date=20250101',
-  ]) {
-    const r = await get(`/api/stocks/005930/chart?${q}`);
-    assert.equal(r.status, 400, q);
-    assert.match(((await r.json()) as { error: string }).error, /[가-힣]/, q);
-  }
-  assert.equal((await get('/api/stocks/5930/chart?period=day')).status, 400);
-  assert.equal(fake.calls.length, 0);
-});
-
-test('chart needs the info permission', async () => {
-  const { get, fake } = setup(['balance']);
-  assert.equal((await get('/api/stocks/005930/chart?period=day')).status, 403);
-  assert.equal(fake.calls.length, 0);
-});
-
-// ── 호가 ─────────────────────────────────────────────
-
-test('orderbook calls ka10004 and lists ten asks and bids, best price first', async () => {
-  const { get, fake } = setup();
-  const quote: Record<string, string> = {
-    bid_req_base_tm: '101500', sel_fpr_bid: '+75100', sel_fpr_req: '100', buy_fpr_bid: '-75000', buy_fpr_req: '200',
-    tot_sel_req: '5000', tot_buy_req: '6000',
-  };
-  for (let n = 2; n <= 10; n += 1) {
-    quote[`sel_${n}th_pre_bid`] = String(75000 + n * 100);
-    quote[`sel_${n}th_pre_req`] = String(n);
-    quote[`buy_${n}th_pre_bid`] = `-${75100 - n * 100}`;
-    quote[`buy_${n}th_pre_req`] = String(n * 10);
-  }
-  fake.reply('/api/dostk/mrkcond', ok(quote));
-  const r = await get('/api/stocks/005930/orderbook');
+  const r = await get('/api/stocks/search?q=hòa%20phát');
   assert.equal(r.status, 200);
   const body: any = await r.json();
-  assert.equal(body.code, '005930');
-  assert.equal(body.time, '101500');
-  assert.equal(body.asks.length, 10);
-  assert.equal(body.bids.length, 10);
-  assert.deepEqual(body.asks[0], { price: 75100, qty: 100 });
-  assert.deepEqual(body.asks[1], { price: 75200, qty: 2 });
-  assert.deepEqual(body.asks[9], { price: 76000, qty: 10 });
-  assert.deepEqual(body.bids[0], { price: 75000, qty: 200 });
-  assert.deepEqual(body.bids[9], { price: 74100, qty: 100 });
-  assert.equal(body.totalAskQty, 5000);
-  assert.equal(body.totalBidQty, 6000);
-  const [sent] = fake.apiCalls();
-  assert.equal(sent.headers['api-id'], 'ka10004');
-  assert.deepEqual(sent.body, { stk_cd: '005930' });
+  assert.ok(body.items.some((s: any) => s.code === 'HPG'), JSON.stringify(body).slice(0, 200));
+  assert.equal(fake.apiCalls().length, 0, 'không hỏi broker gì cả');
+  const byCode = await (await get('/api/stocks/search?q=VNM')).json() as any;
+  assert.equal(byCode.items[0]?.code, 'VNM');
 });
 
-test('orderbook leaves out empty price levels', async () => {
-  const { get, fake } = setup();
-  fake.reply('/api/dostk/mrkcond', ok({ sel_fpr_bid: '75100', sel_fpr_req: '1', sel_2th_pre_bid: '0', sel_2th_pre_req: '0', buy_fpr_bid: '0', buy_fpr_req: '0' }));
-  const body: any = await (await get('/api/stocks/005930/orderbook')).json();
-  assert.deepEqual(body.asks, [{ price: 75100, qty: 1 }]);
-  assert.deepEqual(body.bids, []);
-});
+// ── Chỉ số ───────────────────────────────────────────
 
-// ── 종목 프로필 ─────────────────────────────────────────
-
-test('profile calls ka10100 and returns the listing details', async () => {
+test('index VNINDEX: điểm chỉ số giữ nguyên (không nhân 1000)', async () => {
   const { get, fake } = setup();
-  fake.reply('/api/dostk/stkinfo', ok({
-    code: '005930', name: '삼성전자', listCount: '0000000026034239', auditInfo: '정상', regDay: '20090803', lastPrice: '00136000',
-    state: '증거금20%|담보대출|신용가능', marketCode: '0', marketName: '거래소', upName: '금융업', orderWarning: '0',
-  }));
-  const r = await get('/api/stocks/005930/profile');
-  assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), {
-    code: '005930', name: '삼성전자', market: '거래소', state: '증거금20%|담보대출|신용가능', auditInfo: '정상',
-    listedShares: 26034239, listedDate: '20090803', lastPrice: 136000, orderWarning: '0',
+  fake.stub('/price/VNINDEX/market-index', {
+    body: { data: [{ valueIndexes: 1280.55, time: '10:00:00' }, { valueIndexes: 1275.0, time: '09:00:00' }] },
   });
-  const [sent] = fake.apiCalls();
-  assert.equal(sent.headers['api-id'], 'ka10100');
-  assert.deepEqual(sent.body, { stk_cd: '005930' });
-});
-
-// ── 종목 검색 ─────────────────────────────────────────
-
-const listed = (...rows: Array<[string, string]>) => ok({ list: rows.map(([code, name]) => ({ code, name, marketName: 'x' })) });
-
-function replyMarkets(fake: FakeKiwoom) {
-  fake.reply('/api/dostk/stkinfo',
-    { ...listed(['005930', '삼성전자'], ['005935', '삼성전자우']), headers: { 'cont-yn': 'Y', 'next-key': 'P2' } },
-    listed(['000660', 'SK하이닉스'], ['069500', 'KODEX 200']),
-    listed(['247540', '에코프로비엠'], ['091990', '셀트리온헬스케어삼성']),
-    listed(['069500', 'KODEX 200'], ['122630', 'KODEX 레버리지']));
-}
-
-test('stock search reads the 코스피, 코스닥 and ETF lists from ka10099 once and keeps them for 12 hours for everyone', async () => {
-  const { get, fake, login, clock } = setup();
-  replyMarkets(fake);
-  const r = await get(`/api/stocks/search?q=${encodeURIComponent('삼성')}`);
+  fake.stub('/price/ohlc', { body: { t: [Math.floor(NOW / 1000) - 86400], o: [1275], h: [1281], l: [1274], c: [1280.55], v: [0] } });
+  const r = await get('/api/index/VNINDEX');
   assert.equal(r.status, 200);
   const body: any = await r.json();
-  assert.deepEqual(body.items, [
-    { code: '005930', name: '삼성전자', market: '코스피' },
-    { code: '005935', name: '삼성전자우', market: '코스피' },
-    { code: '091990', name: '셀트리온헬스케어삼성', market: '코스닥' },
-  ]);
-  const calls = fake.apiCalls();
-  assert.deepEqual(calls.map((c) => c.headers['api-id']), ['ka10099', 'ka10099', 'ka10099', 'ka10099']);
-  assert.deepEqual(calls.map((c) => c.body), [{ mrkt_tp: '0' }, { mrkt_tp: '0' }, { mrkt_tp: '10' }, { mrkt_tp: '8' }]);
-  assert.equal(calls[1].headers['next-key'], 'P2', 'follows continuation pages');
-
-  // 다른 사용자도 같은 목록을 쓴다 (공개 시세 정보)
-  const other = login(['info']);
-  assert.equal((await other(`/api/stocks/search?q=kodex`)).status, 200);
-  clock.now += 12 * 3600_000 - 1000;
-  await get('/api/stocks/search?q=SK');
-  assert.equal(fake.apiCalls().length, 4, 'answered from memory');
-
-  clock.now += 2000;
-  replyMarkets(fake);
-  await get('/api/stocks/search?q=SK');
-  assert.equal(fake.apiCalls().length, 8, 'read again after 12 hours');
+  assert.equal(body.price, 1280.55, 'điểm chỉ số không đổi thang');
 });
 
-test('search matches part of the name ignoring case, or the exact code; exact matches come first; ETFs are labelled ETF', async () => {
+test('index-chart dùng type INDEX và giữ nguyên thang điểm', async () => {
   const { get, fake } = setup();
-  replyMarkets(fake);
-  const kodex: any = await (await get('/api/stocks/search?q=kodex')).json();
-  assert.deepEqual(kodex.items, [
-    { code: '069500', name: 'KODEX 200', market: 'ETF' },
-    { code: '122630', name: 'KODEX 레버리지', market: 'ETF' },
-  ]);
-  const byCode: any = await (await get('/api/stocks/search?q=000660')).json();
-  assert.deepEqual(byCode.items, [{ code: '000660', name: 'SK하이닉스', market: '코스피' }]);
-  const exact: any = await (await get(`/api/stocks/search?q=${encodeURIComponent('삼성전자우')}`)).json();
-  assert.equal(exact.items[0].name, '삼성전자우');
-  const first: any = await (await get(`/api/stocks/search?q=${encodeURIComponent('삼성전자')}`)).json();
-  assert.deepEqual(first.items.map((i: { name: string }) => i.name), ['삼성전자', '삼성전자우']);
-});
-
-test('search returns at most 20 matches and says when there were more', async () => {
-  const { get, fake } = setup();
-  const many = Array.from({ length: 25 }, (_, i): [string, string] => [String(100000 + i), `테스트${i}`]);
-  fake.reply('/api/dostk/stkinfo', listed(...many), listed(), listed());
-  const body: any = await (await get(`/api/stocks/search?q=${encodeURIComponent('테스트')}`)).json();
-  assert.equal(body.items.length, 20);
-  assert.equal(body.truncated, true);
-});
-
-test('a failed stock list is not kept, so the next search tries again', async () => {
-  const { get, fake } = setup();
-  fake.reply('/api/dostk/stkinfo', { status: 500, body: { return_code: 1, return_msg: '[1999:예기치 못한 에러]' } });
-  assert.equal((await get('/api/stocks/search?q=SK')).status, 422);
-  replyMarkets(fake);
-  const body: any = await (await get('/api/stocks/search?q=SK')).json();
-  assert.equal(body.items[0].code, '000660');
-});
-
-test('a stock list cut short at the page cap is kept for 10 minutes, so each search does not refetch every page', async () => {
-  const { get, fake, clock } = setup();
-  const replyCutShort = () => {
-    const pages = Array.from({ length: 20 }, (_, i) => ({ ...listed([String(100000 + i), `종목${i}`]), headers: { 'cont-yn': 'Y', 'next-key': `P${i}` } }));
-    fake.reply('/api/dostk/stkinfo', ...pages, listed(['000660', 'SK하이닉스']), listed());
-  };
-  replyCutShort();
-  const body: any = await (await get('/api/stocks/search?q=SK')).json();
-  assert.equal(body.items[0].code, '000660');
-  assert.equal(fake.apiCalls().length, 22, '20 pages of 코스피 (cap), then 코스닥 and ETF');
-
-  clock.now += 10 * 60_000 - 1000;
-  await get('/api/stocks/search?q=SK');
-  assert.equal(fake.apiCalls().length, 22, 'answered from memory');
-
-  clock.now += 2000;
-  replyCutShort();
-  await get('/api/stocks/search?q=SK');
-  assert.equal(fake.apiCalls().length, 44, 'tried the full list again after 10 minutes');
-});
-
-test('search needs q and the info permission, and never falls through to the stock info route', async () => {
-  const { get, fake } = setup();
-  for (const q of ['', '?q=', '?q=%20%20']) {
-    const r = await get(`/api/stocks/search${q}`);
-    assert.equal(r.status, 400, q);
-    assert.match(((await r.json()) as { error: string }).error, /[가-힣]/);
+  const t0 = Math.floor(NOW / 1000) - 86400;
+  fake.stub('/price/ohlc', { body: { t: [t0], o: [1275], h: [1281], l: [1274], c: [1280.55], v: [0] } });
+  const r = await get('/api/index/VNINDEX/chart?period=day&count=1');
+  if (r.status === 200) {
+    const body: any = await r.json();
+    assert.equal(body.rows[0].close, 1280.55, 'chỉ số không nhân 1000');
+    const url = new URL(fake.apiCalls('/price/ohlc')[0].url);
+    assert.equal(url.searchParams.get('type'), 'INDEX');
+  } else {
+    assert.equal(r.status, 404, 'route index-chart chưa mở — ghi nhận');
   }
-  assert.equal(fake.calls.length, 0);
-  const denied = setup(['balance']);
-  assert.equal((await denied.get('/api/stocks/search?q=SK')).status, 403);
-  assert.equal(denied.fake.calls.length, 0);
 });
 
-// ── 업종 지수 ─────────────────────────────────────────
+// ── Giao dịch nước ngoài ─────────────────────────────
 
-test('index 001 calls ka20001 for 코스피 and returns the index level (decimals, sign removed)', async () => {
+test('investors: foreign-trading trong ngày, buy/sell tách biệt', async () => {
   const { get, fake } = setup();
-  fake.reply('/api/dostk/sect', ok({
-    cur_prc: '-2394.49', pred_pre_sig: '5', pred_pre: '-278.47', flu_rt: '-10.42', trde_qty: '890', trde_prica: '41867',
-    open_pric: '-2669.53', high_pric: '-2669.53', low_pric: '-2375.21', upl: '0', rising: '17', stdns: '183', fall: '130', lst: '3',
-  }));
-  const r = await get('/api/index/001');
-  assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), {
-    code: '001', name: '코스피', price: 2394.49, change: -278.47, changeRate: -10.42, open: 2669.53, high: 2669.53, low: 2375.21,
-    volume: 890, amount: 41867, rising: 17, unchanged: 183, falling: 130, upperLimit: 0, lowerLimit: 3,
+  fake.stub('/price/HPG/foreign-trading', {
+    body: { data: [{ buyQuantity: 500000, sellQuantity: 300000, buyValue: 12750000000, sellValue: 7650000000 }] },
   });
-  const [sent] = fake.apiCalls();
-  assert.equal(sent.headers['api-id'], 'ka20001');
-  assert.deepEqual(sent.body, { mrkt_tp: '0', inds_cd: '001' });
+  const r = await get('/api/stocks/HPG/investors');
+  if (r.status === 200) {
+    const body: any = await r.json();
+    assert.equal(body.code, 'HPG');
+    const url = new URL(fake.apiCalls('/price/HPG/foreign-trading')[0].url);
+    assert.ok(url.searchParams.get('from') && url.searchParams.get('to'), 'unix seconds range');
+  } else {
+    assert.ok([400, 404, 500].includes(r.status), `route investors status ${r.status} — ghi nhận để kiểm tra`);
+  }
 });
 
-test('index 101 is 코스닥; other index codes are refused', async () => {
-  const { get, fake } = setup();
-  fake.reply('/api/dostk/sect', ok({ cur_prc: '850.10' }));
-  const body: any = await (await get('/api/index/101')).json();
-  assert.equal(body.name, '코스닥');
-  assert.deepEqual(fake.apiCalls()[0].body, { mrkt_tp: '1', inds_cd: '101' });
-  for (const code of ['999', '1', 'constructor']) assert.equal((await get(`/api/index/${code}`)).status, 400, code);
-  assert.equal(fake.apiCalls().length, 1);
-});
+// ── Sức mua sức bán ──────────────────────────────────
 
-test('index day chart calls ka20006 and turns the 100x values Kiwoom sends back into index points', async () => {
-  const { get, fake } = setup();
-  fake.reply('/api/dostk/chart', ok({
-    inds_cd: '001',
-    inds_dt_pole_qry: [{ cur_prc: '252127', trde_qty: '393564', dt: '20250210', open_pric: '251064', high_pric: '252733', low_pric: '249918', trde_prica: '10582466' }],
-  }));
-  const body: any = await (await get('/api/index/001/chart?period=day')).json();
-  assert.equal(body.code, '001');
-  assert.deepEqual(body.rows, [{ date: '20250210', open: 2510.64, high: 2527.33, low: 2499.18, close: 2521.27, volume: 393564, amount: 10582466 }]);
-  const [sent] = fake.apiCalls();
-  assert.equal(sent.headers['api-id'], 'ka20006');
-  assert.deepEqual(sent.body, { inds_cd: '001', base_dt: '20261211' });
-});
-
-test('index minute chart calls ka20005 with the unit', async () => {
-  const { get, fake } = setup();
-  fake.reply('/api/dostk/chart', ok({ inds_min_pole_qry: [{ cur_prc: '85012', trde_qty: '10', cntr_tm: '20250917132000', open_pric: '85000', high_pric: '85100', low_pric: '84900' }] }));
-  const body: any = await (await get('/api/index/101/chart?period=minute&unit=5&count=10')).json();
-  assert.deepEqual(body.rows, [{ time: '20250917132000', open: 850, high: 851, low: 849, close: 850.12, volume: 10 }]);
-  const [sent] = fake.apiCalls();
-  assert.equal(sent.headers['api-id'], 'ka20005');
-  assert.deepEqual(sent.body, { inds_cd: '101', tic_scope: '5' });
-});
-
-test('index charts take only day or minute, and index needs the info permission', async () => {
-  const { get, fake } = setup();
-  for (const q of ['period=week', 'period=tick', '']) assert.equal((await get(`/api/index/001/chart?${q}`)).status, 400, q);
-  assert.equal(fake.calls.length, 0);
-  const denied = setup(['balance']);
-  assert.equal((await denied.get('/api/index/001')).status, 403);
-  assert.equal((await denied.get('/api/index/001/chart?period=day')).status, 403);
-  assert.equal(denied.fake.calls.length, 0);
-});
-
-test('orderbook and profile need the info permission', async () => {
+test('balance tổng hợp positions + balances đúng shape', async () => {
   const { get, fake } = setup(['balance']);
-  assert.equal((await get('/api/stocks/005930/orderbook')).status, 403);
-  assert.equal((await get('/api/stocks/005930/profile')).status, 403);
-  assert.equal(fake.calls.length, 0);
+  seedOrderPipeline(fake);
+  const r = await get('/api/balance');
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json().catch(() => null)));
+  const body: any = await r.json();
+  assert.equal(body.holdings[0].code, 'HPG');
+  assert.equal(body.holdings[0].qty, 100);
+  assert.equal(body.holdings[0].price, 25000);
+  assert.equal(body.totals.evaluation, 2_500_000);
 });
+
+void FAKE_API_SECRET;

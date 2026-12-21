@@ -1,332 +1,118 @@
-# stock-openapi-gw — Muse, Grok Bot 에게 말로 키움증권·토스증권 주문하고 매일 브리핑 받기
+# stock-openapi-gw — AI agent (Muse, Grok Bot…) giao dịch chứng khoán Việt Nam qua DNSE
 
-<h1 align="center">Muse 추천 코드 <code>Q3WGSW</code></h1>
-<p align="center"><b>Muse 를 처음 쓰신다면, 가입할 때 이 추천 코드를 넣어 주시기를 부탁드립니다. 고맙습니다.</b></p>
+**"Mua 100 cổ HPG giá 25.500 đi."** Một câu chat với AI agent — lệnh xem trước hiện ra đầy đủ giá, phí ước tính, sức mua. Bạn bảo "được" thì lệnh mới đi. Không duyệt thì không lệnh nào chạy.
 
-**"삼성전자 10주 시장가로 사 줘."** 이 한마디에 주문 미리보기가 뜨고, "응" 하면 체결됩니다.
-**아침 8시 43분**, 내가 정한 시각이 되면 시장 브리핑이 먼저 와 있습니다.
-HTS 도 증권 앱도 열지 않고, AI 에이전트와 채팅하듯 내 키움증권이나 토스증권 계좌를 씁니다.
+**Trước giờ mở cửa**, agent đọc trạng thái thị trường, quét danh mục của bạn, báo cờ rủi ro: mã nào sát trần, danh mục tập trung quá mức nào, thị trường đang uptrend hay đi ngang.
 
-![말로 하는 주문 (키움증권 모의투자 예시): AI 에이전트에게 "삼성전자 10주 시장가로 사 줘" 라고 하면 매수 주문 미리보기를 보여 주고, "응" 하고 승인하면 체결되는 예시 대화](docs/img/readme-intro.png)
+Không HTS, không app chứng khoán — chỉ cần AI agent và tài khoản DNSE của chính bạn, qua một relay server tự host.
 
-![매일 아침 내가 정한 시각에 오는 시장 브리핑 예시 (키움증권 사용자): 코스피·코스닥 지수와 오른 종목·내린 종목 수, 오늘 뉴스에 뜬 종목, 다음 브리핑 시각 (실제 받은 브리핑에서 관심 종목, 수급, 계좌 부분을 뺀 것. 오른·내린 종목 수와 수급은 키움증권에서만 나옵니다)](docs/img/readme-briefing.png)
-
-<sub>Talk to an AI agent such as Muse (Meta) or Grok Bot (xAI) to trade on Kiwoom Securities or Toss Securities (Korea): quotes, orders you preview and approve, and daily market briefings, through a self-hostable relay for the brokers' REST APIs.</sub>
+<sub>Talk to an AI agent such as Muse (Meta) or Grok Bot (xAI) to trade Vietnamese stocks (HOSE/HNX/UPCOM) through your own DNSE account: quotes, technical analysis, orders you preview and approve — via a self-hostable relay over the DNSE Open API.</sub>
 
 > [!WARNING]
-> ### 개인 용도로만 쓰세요
-> **본인 계좌를 본인이 쓰는 용도로만 만든 프로젝트입니다.** 다른 사람에게 중계 서버를 열어 주거나 서비스로 제공하면 증권사 API 이용 정책(예: 토스증권 Open API 의 "제 3자에게 배포하는 행위는 엄격히 금지")이나 관련 법에 걸릴 수 있습니다. 확인과 책임은 운영하는 본인에게 있습니다.
+> ### Chỉ dùng cho mục đích cá nhân
+> **Dự án này làm ra để chính bạn dùng tài khoản của chính bạn.** Mở relay cho người khác hoặc cung cấp như một dịch vụ có thể vi phạm điều khoản sử dụng API của DNSE và quy định pháp luật chứng khoán Việt Nam. Tự kiểm tra và tự chịu trách nhiệm. Mọi lệnh đều là **lệnh thật bằng tiền thật** — không có chế độ mô phỏng.
 
-## 이런 걸 합니다
+## Relay này làm được gì
 
-- **말로 주문하고, 승인은 내가.** 시세를 묻고, 사고팔고, 체결까지 확인합니다. 주문은 언제나 미리보기 → 내 승인 → 실제 주문 순서라, 승인 없이는 한 주도 나가지 않습니다.
-- **키움증권과 토스증권.** 증권사는 사람마다 하나입니다. 신청서는 운영자가 토스 신청을 열었을 때만 토스증권을 고를 수 있고, 그렇지 않으면 키움증권 신청서입니다. 두 증권사를 함께 쓰려면 다른 메일 주소로 따로 신청합니다.
-- **국내 주식과 미국 주식.** 키움증권은 국내 주식, 토스증권은 국내 주식과 미국 주식(티커로, 금액은 달러)을 합니다. 미국 주식은 시세·차트·호가·잔고와 1주 단위 주문까지 되고, 소수점 주문·금액 주문·미국 지수는 안 됩니다.
-- **매일 브리핑.** 예약 기능이 있는 에이전트라면 정해 둔 시각에 지수, 관심 종목, 잔고를 모아 알려 줍니다 (수급과 뉴스는 키움증권 사용자만). 장중 브리핑도 원하는 시각에 받습니다.
-- **차트·호가·잔고·조건검색도 말로.** 차트(키움증권은 틱부터 연봉까지, 토스증권은 1분봉과 일봉), 호가, 잔고, 영웅문에 저장한 조건식 검색(키움증권)까지 물어보면 됩니다.
-- **키는 채팅에 넣지 않습니다.** 증권사 키는 에이전트의 보안 저장소에만 둡니다. 중계 서버는 키 원문을 저장하지 않고, 키의 지문 하나만 저장합니다 (아래 "안전장치").
-- **모의투자는 키움증권에서.** 키움증권은 실전과 모의를 사람마다 정할 수 있어 연습부터 시작합니다. 토스증권에는 모의투자가 없어 모든 주문이 실제 주문입니다.
-
-## 책임 고지
-
-- 이 소프트웨어를 쓰다가 생기는 모든 문제와 손실은 **사용하는 본인(운영자와 각 사용자)의 책임**입니다.
-  잘못된 주문, 중복 주문, 체결 지연, 시세 오류, AI 에이전트(Muse, Grok Bot 등)의 오해나 오작동, 키 유출, 서버 장애, 증권사 API 변경 등을 모두 포함합니다.
-- 작성자는 이 소프트웨어로 인한 투자 손실이나 어떤 손해에 대해서도 책임지지 않습니다. 투자 판단과 주문 승인은 사용자가 직접 합니다.
-- 이 프로젝트는 키움증권, 토스증권, Meta, xAI 와 관계가 없는 개인 프로젝트입니다. 키움 REST API, 토스증권 Open API 와 쓰는 AI 에이전트의 이용 약관과 정책은 각자 확인하고 지켜야 합니다.
-- 처음에는 키움증권 모의투자로 충분히 시험한 뒤 실전투자에 쓰세요. 토스증권에는 모의투자가 없어 첫 주문부터 실제 주문입니다.
-
-## 바로 써 보기
-
-`https://stock-openapi-gw.try-dabble.com` 은 작성자가 개인 용도로 쓰는 중계 서버라 공개 신청을 받지 않습니다. 쓰려면 이 저장소의 코드로 자기 중계 서버를 운영하고 (아래 "운영자가 준비할 것"), 아래 주소를 자기 서버 주소로 바꿔 읽습니다.
-
-1. AI 에이전트에게 "`https://stock-openapi-gw.try-dabble.com` 의 사용법을 읽고 stock-openapi-gw 커넥터로 증권사 연결을 도와줘" 라고 말합니다. 증권사는 신청서에서 직접 고릅니다. 토스증권은 운영자가 토스 신청을 열었을 때만 신청서에서 고를 수 있습니다.
-2. 에이전트가 알려 주는 신청 주소에서 신청하고(신청서 위쪽의 "신청할 증권사" 에서 어느 증권사 신청서인지 확인합니다. 토스증권이 "지금은 신청을 받지 않습니다" 로 나오면 키움증권 신청만 받습니다), 메일로 온 초대 링크에서 그 증권사의 키로 통합 키를 만듭니다.
-3. 통합 키를 에이전트의 보안 입력 화면에 넣으면 끝입니다. 이제 말로 묻고 주문합니다.
-
-자세한 순서는 아래 "처음 한 번: 연결하기" 에 있습니다. 이 저장소가 그 **중계 서버**의 코드라서, 같은 코드로 자기 중계 서버를 직접 운영할 수도 있습니다 (아래 "운영자가 준비할 것").
-
-## AI 에이전트에서 이렇게 씁니다 (사용자 기준)
-
-### 쓸 수 있는 AI 에이전트
-
-통합 키에는 증권사의 키(키움증권은 앱 키와 시크릿 키, 토스증권은 client_id 와 client_secret)가 들어 있습니다. 그래서 비밀 값을 **채팅이 아닌 가려진 입력 화면**으로 받아
-AI 모델에게 보여 주지 않고 보관하는 에이전트에서만 씁니다.
-
-| 에이전트 | 통합 키를 넣는 곳 | 항목 이름 |
-|---|---|---|
-| Muse (Meta) | 보안 저장소 입력 화면 (secure credential storage) | `stock-openapi-gw` ("Stock Openapi Gw" 처럼 보일 수 있음) |
-| Grok Bot (xAI) | 보안 비밀 카드 (secure secret card) | `STOCK_OPENAPI_GW_CREDENTIAL` |
-| 그 밖의 에이전트 | 아래 세 가지를 갖춘 보안 입력 화면 | `stock-openapi-gw` (환경 변수 이름으로 저장하면 `STOCK_OPENAPI_GW_CREDENTIAL`) |
-
-> [!WARNING]
-> ### Muse 는 지금 정책상 계좌 정보(잔고 등)를 보는 것이 제한됩니다
-> **2026-12-16 기준입니다.** 중계 서버가 막는 것이 아니라 Muse 쪽 제한이고, 정책이 바뀌면 달라질 수 있습니다.
-
-> [!WARNING]
-> ### 피클(Pickle)은 증권사 키를 보안 저장소에 저장할 수 없어 권장하지 않습니다
-> **쓰려면 채팅에 키를 넣어야 합니다.** 피클의 Vault 는 웹사이트 로그인과 카드만 저장해 그 사이트의 입력칸에 채우고, API 키를 채팅 밖에서 받아 넘기는 기능은 도움말에 나와 있지 않습니다 (2026-12-13 공개 도움말 기준).
-
-항목 이름은 증권사와 상관없이 같습니다. 키움증권 사용자와 토스증권 사용자가 같은 이름을 씁니다.
-
-다른 에이전트도 아래 세 가지를 모두 갖추었으면 언제든 쓸 수 있습니다.
-1. 비밀 값을 채팅이 아닌 가려진 입력 화면으로 받는다.
-2. 받은 값을 AI 모델에게 보여 주지 않고 보안 저장소에 둔다.
-3. 저장한 값을 `stock_openapi_gw.py` 를 실행할 때 환경 변수 `STOCK_OPENAPI_GW_CREDENTIAL` 로 넘길 수 있다.
-
-- Grok Bot 은 같은 계정의 모든 Bot 이 저장한 비밀을 함께 씁니다. 이 키를 쓰면 안 되는 Bot 이 있는 계정에는 넣지 마세요.
-  비밀을 저장하기 전에 시작한 대화는 그 값을 못 볼 수 있으니, 저장한 뒤 연결이 안 되면 새 대화에서 다시 확인합니다.
-- 에이전트 하나에는 통합 키(`stock-openapi-gw`) 하나만 둡니다. 다른 증권사도 쓰려면 다른 메일 주소로 받은 통합 키를 다른 에이전트에 연결합니다 (토스증권은 운영자가 토스 신청을 열었을 때만 신청서에서 고를 수 있습니다). 증권사를 옮기기만 하려면 운영자에게 증권사 바꾸기를 부탁합니다.
-
-### 처음 한 번: 연결하기
-
-준비물은 키움증권이나 토스증권 계좌, 신청과 초대 링크를 받을 **메일 주소**, 위의 조건을 갖춘 **AI 에이전트**입니다.
-
-1. AI 에이전트에게 말합니다.
-   "`https://stock-openapi-gw.try-dabble.com` 의 사용법을 읽고 stock-openapi-gw 커넥터로 증권사 연결을 도와줘"
-   직접 운영하는 중계 서버를 쓴다면 그 서버 주소로 바꿔 말합니다.
-2. 증권사는 신청서에서 직접 고릅니다. 에이전트는 어느 증권사인지 묻지 않습니다.
-   토스증권은 운영자가 토스 신청을 열었을 때만 신청할 수 있습니다 (아래 3번).
-   통합 키를 이미 저장해 둔 에이전트는 신청 없이 저장된 통합 키로 연결을 확인합니다.
-3. 처음이면 에이전트가 신청 주소(`https://stock-openapi-gw.try-dabble.com/apply`)를 알려 줍니다. **브라우저로 직접** 신청하고(쓸 증권사를 고릅니다) 확인 메일의 링크를 누릅니다.
-   운영자가 승인하면 초대 링크가 메일로 옵니다.
-   토스증권은 운영자가 토스 신청을 열었을 때만 신청서에서 고를 수 있습니다. 신청서에 토스증권이 "지금은 신청을 받지 않습니다" 로 나오면 키움증권 신청만 받는 것이니, 토스증권을 쓰려면 운영자에게 문의합니다.
-4. 기다리는 동안 아래 "키움증권 준비" 나 "토스증권 준비" 대로 키를 받고 **중계 서버 IP 를 허용 IP 로 등록**합니다.
-   서버 IP 는 신청을 확인한 화면과 초대 화면에 나옵니다.
-5. 에이전트가 **통합 키 입력 화면**(보안 입력 화면)을 띄워 두고 기다립니다.
-6. 초대 링크를 **브라우저로 직접** 열어 증권사의 키를 넣고 "통합 키 만들기"를 누릅니다 (토스증권은 종합매매 계좌가 여러 개면 여기서 쓸 계좌를 고릅니다).
-   한 번만 나오는 통합 키를 누르면 복사됩니다. 에이전트의 입력 화면에 붙여 넣습니다.
-7. 에이전트가 내 이름과 계좌번호를 보여 주면 연결 끝입니다.
-
-키나 통합 키는 에이전트 **채팅창에 붙여 넣지 않습니다.** 보안 입력 화면에만 넣습니다. 초대 링크도 에이전트에게 주지 않습니다.
-
-통합 키나 메일의 링크를 잃었을 때, 신청을 취소하거나 그만 쓰려고 할 때는 `https://stock-openapi-gw.try-dabble.com/recover` 에 신청할 때 쓴 메일 주소를 **직접** 넣습니다. 그 주소의 상태에 맞는 링크(신청 취소, 통합 키 다시 받기, 사용 중단)가 메일로 옵니다. 운영자 문의처는 `https://stock-openapi-gw.try-dabble.com/privacy` 에 있습니다.
-
-#### 키움증권 준비
-
-- 키움증권 계좌와 키움증권 홈페이지 ID 가 있어야 합니다. 모의투자로 쓴다면 키움 OpenAPI 포털의 "모의투자 이용안내" 를 따라 모의투자 신청을 먼저 합니다.
-- PC 브라우저로 키움 포털(`https://openapi.kiwoom.com`)에 로그인합니다 (공동인증서, 키움증권 앱 영웅문S# 의 간편인증, ID 중 하나).
-- "API 사용신청" 에서 **REST API 를 신청**하고 앱을 등록해 앱 키(App Key)와 시크릿 키(Secret Key)를 받습니다. 실전과 모의투자 키는 서로 다르니 신청서에서 고른 모드에 맞는 키를 받습니다.
-- 등록한 앱의 **허용 IP** 에 **중계 서버 IP** 를 넣습니다. 주문은 그 앱 키에 연결된 계좌로 나갑니다.
-
-#### 토스증권 준비
-
-- 토스증권 계좌가 있어야 합니다. **토스증권에는 모의투자가 없어, 이 중계 서버로 넣는 토스증권 주문은 모두 실제 주문입니다.**
-- 토스증권 WTS 에 직접 로그인해 **설정 > Open API** 에서 client_id 와 client_secret 을 발급받습니다.
-- 같은 메뉴 아래쪽의 **허용 IP 관리** 에 **중계 서버 IP** 를 넣습니다.
-- 국내 주식을 주문하려면 토스증권의 투자자지시 거래소가 통합(SOR)으로 설정되어 있어야 합니다.
-- 토스증권 접근 토큰은 키 하나에 하나만 살아 있습니다. 같은 키를 다른 프로그램에서도 쓰면 서로 접속이 끊기니, 이 키는 다른 프로그램과 함께 쓰지 않습니다.
-- 종합매매 계좌가 여러 개면 초대 화면이 키를 확인한 뒤 쓸 계좌를 고릅니다. 잔고 조회와 주문은 그 계좌로 합니다.
-
-### 그다음부터: 말로 조회하고 주문하기
-
-아래는 키움증권 모의투자 예시입니다.
-
-```
-나    삼성전자 지금 얼마야?
-AI    삼성전자(005930) 75,300원, 전일 대비 +1.2% 입니다. (키움증권 · 모의투자, 계좌 1234567890)
-
-나    삼성전자 사 줘
-AI    몇 주 살까요? 시장가로 할까요, 가격을 정할까요?
-
-나    10주 시장가로
-AI    주문 미리보기 (아직 주문 안 됨)
-      [키움증권 · 모의투자] 계좌 1234567890 · 삼성전자 10주 · 시장가 매수
-      이대로 주문할까요?
-
-나    응
-AI    주문번호 0000123 접수, 10주 모두 체결됐습니다 (75,300원).
-
-나    SK하이닉스 5주 180,000원에 지정가로 팔아 줘   →  미리보기 → "응"
-AI    주문번호 0000130 접수, 아직 체결 전입니다. 나중에 확인하거나 취소할 수 있어요.
-
-나    아까 하이닉스 주문 체결됐어?
-AI    5주 중 2주 체결(180,000원), 3주 대기 중입니다. 남은 3주를 취소할까요?
-```
-
-- 주문은 언제나 **미리보기 → 내 승인 → 실제 주문** 순서입니다. 승인 없이는 한 주도 나가지 않습니다 (취소·정정도 같음).
-- 수량을 말하지 않으면 에이전트가 반드시 물어봅니다. 수량을 짐작해서 주문하지 않습니다.
-- 시장가인지 지정가인지 말하지 않으면 에이전트가 물어봅니다. 가격을 말하지 않았다고 시장가로 넣지 않습니다.
-- 응답이 끊겨 주문이 들어갔는지 모를 때, 에이전트는 다시 주문하지 않고 먼저 주문 내역부터 확인합니다.
-- 에이전트는 무엇을 보여 주든 증권사와 계좌번호를 같이 적습니다.
-- 토스증권 사용자에게는 에이전트가 토스증권 주문 미리보기를 보여 줄 때마다 실제 주문이라고 말합니다 (토스증권에는 모의투자가 없습니다).
-- 키움증권은 처음에 **모의투자**로 신청해 연습해 볼 수 있습니다. 실전/모의는 사람마다 따로 정합니다.
-
-### 할 수 있는 말
-
-증권사 칸은 이 저장소의 코드에서 그 증권사가 하는 것입니다 (`됨`, `안 됨`, 또는 되는 값만 적음).
-
-| 하고 싶은 일 | 에이전트에게 하는 말 (예) | 명령 | 필요한 권한 | 키움증권 | 토스증권 |
-|---|---|---|---|---|---|
-| 연결·계좌번호 확인 | "증권사 연결 확인해 줘" | `me` | (항상) | 됨 | 됨 |
-| 시세 | "삼성전자 지금 얼마야?" | `stock` | 종목정보 | 됨 | 됨 |
-| 종목 찾기 | "에코프로비엠 종목코드 알려 줘" | `search` | 종목정보 | 됨 | 됨 |
-| 종목 상장 정보 | "이 종목 관리종목이야?" | `profile` | 종목정보 | 됨 | 됨 (상태·감리구분·상장주식수는 주지 않음) |
-| 차트 | "삼성전자 최근 20일 일봉 보여 줘", "5분봉 보여 줘" | `chart` | 종목정보 | 됨 (틱·분·일·주·월·년) | `minute:1`, `day` (1분봉, 일봉) |
-| 호가 | "삼성전자 호가 보여 줘" | `orderbook` | 종목정보 | 됨 | 됨 |
-| 코스피·코스닥 지수 | "코스피 지금 몇이야?" | `index 001` | 종목정보 | 됨 | 됨 (오른·내린 종목 수는 주지 않음) |
-| 지수 차트 | "코스피 최근 일봉 보여 줘" | `index 001 day` | 종목정보 | 됨 (분·일) | `minute:1`, `day` (1분봉, 일봉) |
-| 투자자별 수급 | "삼성전자 외국인·기관 수급 보여 줘" | `investors` | 종목정보 | 됨 | 안 됨 |
-| 순위 | "오늘 거래대금 상위 종목 보여 줘" | `rank` | 종목정보 | 됨 | 안 됨 |
-| 테마 | "2차전지 테마 종목 보여 줘" | `themes`, `theme` | 종목정보 | 됨 | 안 됨 |
-| 업종 | "업종별 등락 보여 줘" | `sectors`, `sector` | 종목정보 | 됨 | 안 됨 |
-| ETF | "KODEX 200 수익률 보여 줘" | `etf`, `etf list` | 종목정보 | 됨 | 안 됨 |
-| 뉴스 | "삼성전자 오늘 뉴스 보여 줘" | `news`, `news-detail` | 종목정보 | 됨 | 안 됨 |
-| 잔고 | "내 잔고 보여 줘" | `balance` | 잔고 | 됨 | 됨 |
-| 예수금 | "예수금 얼마야?" | `cash` | 잔고 | 됨 | 안 됨 |
-| 거래내역 | "이번 달 거래내역 보여 줘" | `history` | 잔고 | 됨 | 안 됨 |
-| 실현손익 | "이번 달 실현손익 얼마야?" | `pnl`, `pnl-today` | 잔고 | 됨 | 안 됨 |
-| 매매일지 | "오늘 매매일지 보여 줘" | `journal` | 잔고 | 됨 | 안 됨 |
-| 체결 확인 | "아까 주문 체결됐어?", "미체결 보여 줘" | `orders`, `fills`, `order-status` | 잔고, 매수, 매도 중 하나 | 됨 | 됨 |
-| 주문가능금액 | "삼성전자 75,000원에 몇 주 살 수 있어?" | `available` | 매수 (매도 쪽은 매도) | 됨 | 됨 (매수는 살 수 있는 금액만, 매도는 팔 수 있는 수량만) |
-| 매수 | "삼성전자 10주 시장가로 사 줘" | `buy` | 매수 | 됨 (시장가, 지정가, IOC, 최유리지정가) | `market`, `limit` (시장가, 지정가) |
-| 매도 | "삼성전자 5주 75,000원에 팔아 줘" | `sell` | 매도 | 됨 (시장가, 지정가, IOC, 최유리지정가) | `market`, `limit` (시장가, 지정가) |
-| 주문 취소·정정 | "아까 주문 취소해 줘", "74,000원으로 고쳐 줘" | `cancel`, `modify` | 매수나 매도 | 됨 | 됨 (취소는 남은 수량 전부만, 정정은 체결이 없는 주문만) |
-| 예약주문 | "내일 아침에 삼성전자 10주 사게 예약해 줘" | `reserve-buy`, `reserve-sell`, `reserve-cancel`, `reserved` | 매수·매도 (내역은 잔고, 매수, 매도 중 하나) | 됨 | 안 됨 |
-| 조건검색 | "내 조건식 '급등주'로 검색해 줘" (영웅문4 에 저장한 조건식) | `conditions`, `condition-search` | 조건검색 | 됨 | 안 됨 |
-
-체결강도, 시간외단일가, 공매도, 신용융자, 기간 합계·장중·업종별 투자자 수급, 실시간 접속 확인도 키움증권에서만 됩니다 (명령은 중계 서버의 `/guide`).
-미국 주식은 토스증권에서만 됩니다 (키움증권은 국내 주식만). "엔비디아 지금 얼마야?", "NVDA 1주 185.5달러에 사 줘" 처럼 말하면 에이전트가 종목코드 자리에 티커를 넣습니다 (`stock NVDA`, `chart NVDA day`, `buy NVDA 1 185.5`).
-검색(티커로), 시세, 상장 정보, 차트, 호가, 잔고, 체결 확인, 주문가능금액, 매수·매도·취소·정정이 되고 금액은 달러입니다. 주문은 1주 단위이고 정정은 가격만 됩니다. 소수점 주문, 금액 주문, 미국 지수는 안 됩니다.
-미국 주식 기능은 토스증권 Open API 명세를 보고 만들었고, 실제 계좌로는 아직 확인하지 않았습니다. 처음에는 시세 조회부터 맞는지 보고, 주문은 적은 수량으로 확인한 뒤 쓰세요.
-권한은 운영자가 사람마다 켜고 끕니다. 권한이 없는 기능이나 그 증권사에 없는 기능을 부탁하면 에이전트가 쓸 수 없다고 알려 줍니다.
-에이전트는 연결할 때 `me` 로 그 사용자의 증권사에서 되는 기능(features)을 봅니다.
-
-### 매일 브리핑 받기
-
-에이전트에 예약 기능이 있으면 "매일 아침 8시 43분이랑 장중에 브리핑해 줘" 처럼 시각(한국 시간)을 정해 두고 브리핑을 받습니다. 무엇을 넣을지와 관심 종목은 에이전트가 물어봅니다.
-
-- 지수, 관심 종목의 시세와 차트, 잔고는 에이전트가 이 중계 서버로 증권사에서 가져옵니다 (종목정보, 잔고 권한).
-- 투자자별 수급, 오른·내린 종목 수, 예수금, 뉴스는 키움증권 사용자만 중계 서버에서 받습니다. 토스증권 사용자의 브리핑에는 이 부분이 없고, 뉴스는 에이전트가 직접 찾아 붙일 수 있습니다.
-- 예약으로 혼자 도는 브리핑에서 에이전트는 조회만 하고 주문을 넣지 않습니다. 주문은 언제나 대화에서 미리보기 → 내 승인을 거칩니다.
-
-## 어떻게 동작하나
-
-키움 REST API 와 토스증권 Open API 는 사용자가 등록한 허용 IP 에서 온 요청만 받습니다. AI 에이전트에는 고정 IP 가 없으므로, 고정 IP 서버에 띄운 **중계 서버**가 에이전트의 요청을 받아 사용자의 증권사로 전달합니다.
-
-```
-사용자 ──말──▶ AI 에이전트 (Muse, Grok Bot 등) ──HTTPS + 통합 키──▶ 중계 서버 (운영자가 운영, 고정 IP) ──▶ 키움 REST API 또는 토스증권 Open API
-```
-
-- 에이전트는 중계 서버가 주는 사용법을 읽고, 미리 만든 클라이언트(`stock_openapi_gw.py`)로만 호출합니다. API 코드를 직접 짜지 않습니다.
-- 사용자의 증권사 키는 에이전트의 보안 저장소에만 있고 요청마다 함께 옵니다. 중계 서버는 키 원문을 저장하지 않고, 키의 지문(SHA-256 해시)만 저장합니다 (아래 "안전장치").
-- 여러 사람이 한 중계 서버를 함께 쓰고, 각자 자기 증권사 계좌와 자기 키로 거래합니다. 사용자 한 명은 증권사 하나만 씁니다.
-
-## 운영자가 준비할 것
-
-`stock-openapi-gw.try-dabble.com` 대신 자기 중계 서버를 직접 운영할 때 필요한 것입니다.
-그 서버의 사용자는 AI 에이전트에 그 서버 주소를 말하고, 키움 포털이나 토스증권의 허용 IP 관리 에 그 서버의 IP 를 등록합니다.
-배포와 설정 순서는 `docs/deploy.md` 에 있습니다.
-
-1. **고정 공인 IP 가 있는 서버** (Linux VM 등, Node.js 18.18 이상, pm2)
-   사용자들이 이 IP 를 증권사(키움 포털, 토스증권 WTS)의 허용 IP 로 등록합니다.
-2. **HTTPS 주소** (도메인 + 터널이나 역방향 프록시. 예: Cloudflare Tunnel)
-   AI 에이전트와 사용자가 이 주소로 들어옵니다. 중계 서버 자체는 `127.0.0.1` 에서만 듣습니다.
-3. **관리 화면 보호**: `/admin` 은 Cloudflare Access(운영자 이메일 로그인)로 막습니다. 설정이 비어 있으면 관리 화면은 열리지 않습니다.
-4. **설정** (`deploy/ecosystem.config.cjs.example` 을 복사해 값만 바꿈)
-
-   | 이름 | 내용 |
-   |---|---|
-   | `PUBLIC_ORIGIN` | 중계 서버의 HTTPS 주소 |
-   | `SERVER_IP` | 서버의 고정 공인 IP (초대 화면에 보여 줌) |
-   | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Cloudflare Access 팀 도메인과 앱 AUD 태그 |
-   | `ADMIN_EMAILS` | 관리자 이메일 (여러 개면 쉼표) |
-   | `PORT`, `DATA_DIR` | 듣는 포트(기본 8787), 사용자·주문 기록을 둘 폴더 |
-   | `TOSS_ENABLED` | 토스증권 연결. 비워 두거나 `1` 이면 켜고 `0` 이면 끕니다 (기본 켬). 그 밖의 값이면 서버가 시작하지 않습니다 |
-   | `TOSS_REST` | 토스증권 Open API 주소 (기본 `https://openapi.tossinvest.com`) |
-
-   공개 신청(`/apply`)을 열려면 아래 설정도 필요합니다. 하나라도 비어 있으면 신청은 닫혀 있습니다 (관리 화면에 빠진 것이 나옵니다).
-
-   | 이름 | 내용 (기본값) |
-   |---|---|
-   | `EMAIL_ACCOUNT_ID` | Cloudflare 계정 ID (메일 발송 Email Sending). 기본 없음 |
-   | `EMAIL_API_TOKEN` | Email Sending 권한을 준 Cloudflare API 토큰. 기본 없음 |
-   | `EMAIL_FROM` | 보내는 주소 (Email Sending 에 등록한 도메인). 기본 없음. 위 셋이 모두 있어야 메일을 보냅니다 |
-   | `TURNSTILE_SITE_KEY` | Turnstile(자동 입력 방지) 위젯 사이트 키. 기본 없음 |
-   | `TURNSTILE_SECRET_KEY` | Turnstile 시크릿 키. 기본 없음. 둘이 모두 있어야 켜집니다 |
-   | `OPERATOR_CONTACT` | 개인정보 안내(`/privacy`)에 보이는 문의처이자 메일 답장 주소. 기본 없음 |
-   | `MAIL_DAILY_CONFIRM` | 신청 확인 메일 하루 한도 (기본 50) |
-   | `MAIL_DAILY_RECOVER` | 재발급·중단 요청 메일 하루 한도 (기본 20) |
-   | `MAIL_DAILY_ADMIN` | 운영자 발송(승인·거절·동의 요청) 하루 한도 (기본 30) |
-   | `MAIL_MONTHLY` | 한 달 합계 한도. 넘으면 운영자 발송만 (기본 2700) |
-
-   증권사 키(키움 앱 키·시크릿 키, 토스증권 client_id·client_secret)는 설정에 넣지 않습니다. 중계 서버는 운영자 키를 쓰지 않습니다. 비밀값은 VM 의 pm2 설정에만 둡니다.
-5. **배포**: [docs/deploy.md](docs/deploy.md) (PC 에서 묶음을 만들어 서버에 설치하는 예. 예시는 Oracle Cloud 기준)
-6. **공개 신청 열기**: 메일 발송, Turnstile, 문의처를 준비하고 신청 스위치를 켜는 순서와 열기 전 확인 목록은 [docs/deploy.md](docs/deploy.md) 의 "공개 신청 열기" 에 있습니다.
-7. **토스증권 신청은 운영자가 판단해서 엽니다.** 토스증권이 켜져 있어도 토스증권 공개 신청은 기본으로 닫혀 있습니다.
-   토스증권 Open API 이용 정책에 "제 3자에게 배포하는 행위는 엄격히 금지" 한다는 내용이 있기 때문입니다.
-   다른 사람이 토스증권으로 이 중계 서버를 쓰게 하는 것(`/admin` 의 "토스 신청 받기 켜기", 다른 사람을 토스증권 사용자로 추가하기, 다른 사람의 증권사를 토스증권으로 바꾸기)이 그 정책에 맞는지는 운영자가 직접 판단해야 합니다. 이 문서는 그것이 허용된다고 말하지 않습니다.
-   토스 신청은 공개 신청이 열려 있고, 토스증권이 켜져 있고, 운영자가 "토스 신청 받기 켜기" 를 눌렀을 때만 열립니다.
-
-## 운영자: 사용자 추가하기
-
-1. `/admin` 의 "사용자 추가" 칸에서 사용자를 추가합니다 (증권사, 이름, 실전/모의, 기능 권한). 관리 화면의 사용자는 증권사별 구역으로 나뉘어 있고, 구역마다 끝에 그 증권사의 사용자 추가 칸이 있습니다. 토스증권은 실전투자만 고를 수 있습니다. 다른 사람을 토스증권 사용자로 추가하기 전에는 위 "운영자가 준비할 것" 7번의 정책 주의를 읽고 운영자가 직접 판단합니다.
-2. "초대 링크 만들기"로 일회용 링크(7일)를 만들어 본인에게 보냅니다.
-3. 사용자는 위의 "처음 한 번: 연결하기" 대로 AI 에이전트에 연결합니다.
-
-키움증권 사용자의 실전/모의를 바꾸려면 키 묶음을 풀고 새 초대 링크를 보내, 사용자가 그 모드에 맞는 키움 키로 다시 연결하게 합니다 (토스증권은 실전투자만 있습니다).
-
-사용자 한 명은 증권사 하나만 씁니다. 사용자 줄의 "더 보기" 를 펼치면 나오는 **증권사 바꾸기** 로 바꾸면:
-- 지금 쓰던 통합 키는 무효(401)가 되고, 키 묶음과 고지 동의가 지워집니다. 주문 기록은 남습니다.
-- 새 증권사의 키 입력 링크를 메일로 보냅니다 (메일이 없는 사용자는 결과 화면에서 초대 링크를 만들어 직접 전합니다). 사용자는 그 링크에서 새 증권사의 고지에 동의하고 새 키로 통합 키를 다시 만듭니다.
-- 이미 넣은 주문과 예약은 이전 증권사에 그대로 살아 있고, 이 서버로는 보거나 취소할 수 없습니다. 바꾸기 전에 사용자에게 알려, 그 증권사 앱에서 직접 확인하고 취소하게 하세요.
-- 모의투자 사용자를 토스증권으로 바꾸면 그 뒤의 주문은 모두 실제 주문입니다 (토스증권에는 모의투자가 없습니다).
-- 다른 사람을 토스증권으로 바꾸기 전에 위 "운영자가 준비할 것" 7번의 정책 주의를 읽고 운영자가 직접 판단합니다.
-
-두 증권사를 함께 쓰려는 사람에게는 다른 메일 주소로 사용자를 하나 더 만들어 줍니다.
-
-## 안전장치
-
-- 중계 서버는 증권사 키 원문을 저장하지 않습니다. 통합 키를 만들 때 한 번 거칠 뿐 기록도 남기지 않고, 증권사가 내주는 토큰(키움 토큰, 토스증권 접근 토큰)은 메모리에만 둡니다.
-- **키에서 저장하는 것은 지문(SHA-256 해시) 하나입니다: 키움증권은 앱 키의 지문(SHA-256 해시), 토스증권은 client_id 의 지문입니다.** 같은 키는 언제나 같은 지문이 되므로, 이것으로 키 하나를 한 사용자만 쓰게 하고 등록한 키와 다른 키를 막습니다. 키를 넣을 때 비교하고, 에이전트가 처음 연결할 때 저장합니다. 시크릿 키와 client_secret 은 지문에 들어가지 않아, 지문만으로는 증권사를 호출할 수 없습니다. 키 입력 화면에도 이 내용을 밝힙니다.
-- 사용자마다 저장하는 것은 사용자 번호(서버가 만든 무작위 값), 이름, 메일 주소(관리 화면에서 만든 사용자는 운영자가 넣기 전까지 없음), 증권사, 모드, 권한, 상태(승인됨·사용 중·정지), 접속 토큰의 해시, 키 지문, 고지 동의 기록(고지 판, 시각, 어느 증권사의 고지인지), 만든 시각, 최근 사용 시각입니다.
-- 비밀 값은 에이전트 보안 저장소에 둔 **통합 키** 하나뿐입니다. 키움증권은 `Authorization: Bearer <접속 토큰>.<키움 앱 키>.<키움 시크릿 키>`, 토스증권은 `Authorization: Bearer <접속 토큰>.<client_id>.<client_secret>` 입니다 (토스증권은 client_id·client_secret 을 base64url 로 바꾼 값이고, 계좌를 골랐으면 끝에 계좌가 붙습니다). Muse 처럼 요청 하나에 비밀 값을 하나만 싣는 에이전트도 쓸 수 있게 한 값으로 만들었습니다.
-- 접속 토큰과 초대 코드는 해시로만 저장합니다. 새 초대를 쓰면 이전 통합 키는 무효가 됩니다.
-- 처음 성공한 키(키움 앱 키, 토스증권 client_id)가 그 사용자에게 묶여서, 남의 키로는 쓸 수 없습니다 (운영자가 "키 묶음 해제" 가능).
-- 사용자별 기능 권한과 정지가 있고, 모든 주문(취소·정정 포함)은 관리 화면의 주문 기록에 남습니다. 사용자 표의 "주문 기록 N건" 을 누르면 그 사용자의 기록만 봅니다. 주문 기록은 증권사, 사용자, 구분, 결과, 종목(코드나 이름)으로 골라 볼 수 있습니다. 종목명은 사용자가 현재가·잔고·종목 검색을 조회할 때 응답에 있던 이름을 서버가 적어 둔 것이라, 아무도 조회한 적 없는 종목은 코드만 나옵니다.
-- 같은 매수·매도(종목·수량·유형·가격)를 10초 안에 다시 보내면 증권사에 보내지 않고 막습니다. 주문 뒤 체결 확인은 조회만 합니다.
-- 토스증권 주문은 모두 실제 주문입니다 (모의투자 없음). 에이전트는 토스증권 주문 미리보기마다 실제 주문이라고 알립니다.
-- 토스증권은 키 하나에 접근 토큰 하나만 살아 있습니다. 토스증권이 토큰이 무효라고 답하면(401), 중계 서버는 토큰을 한 번 다시 받아 같은 요청을 한 번만 다시 보냅니다. 그 밖의 실패에는 다시 보내지 않습니다 (주문이 들어갔는지 모를 때 다시 보내면 이중 주문이 될 수 있어서).
-- 미리 정한 기능만 엽니다. 증권사의 임의 API 를 그대로 부르는 통로는 없습니다. 그 사용자의 증권사에 없는 기능은 증권사에 아무것도 보내지 않고 501 로 답합니다.
-
-## 중계 서버가 여는 주소
-
-| 경로 | 내용 |
+| Nhóm | Tính năng |
 |---|---|
-| `/`, `/guide` | AI 에이전트가 읽는 사용법 (텍스트). 증권사 이름을 말하지 않는 글 하나이고, 증권사마다 다른 키 받기 단계는 신청을 확인한 화면과 초대 화면에 나옵니다 |
-| `/stock_openapi_gw.py` | 미리 만든 파이썬 클라이언트 (표준 라이브러리만 씀. 두 증권사 공용) |
-| `/apply`, `/recover`, `/privacy` | 공개 신청, 링크·통합 키를 잃었을 때 메일 다시 받기, 개인정보 안내 (신청은 운영자가 스위치를 켠 뒤에만 열림. 토스증권은 토스 신청 스위치도 켜야 고를 수 있음) |
-| `/l/...`, `/invite/...` | 메일로 가는 일회용 링크 (초대: 통합 키 만들기, 동의). `/invite/...` 는 예전 초대 링크 |
-| `/admin` | 관리 화면 (증권사별 사용자, 권한, 초대 링크, 신청, 주문 기록) |
-| `/admin/users/<사용자 번호>/orders` | 사용자 한 명의 주문 기록 |
-| `/api/me` | 에이전트가 부르는 API: 내 정보, 증권사, 계좌번호, 되는 기능(features) |
-| `/api/stocks/{code}`, `/api/stocks/search`, `/api/stocks/{code}/profile`, `/api/stocks/{code}/chart`, `/api/stocks/{code}/orderbook`, `/api/index/{code}`, `/api/index/{code}/chart` | 시세: 기본정보, 종목 찾기, 상장 정보, 차트, 호가, 코스피·코스닥 지수 (토스증권 차트는 1분봉과 일봉만) |
-| `/api/balance`, `/api/cash` | 잔고, 예수금 (예수금은 키움증권만) |
-| `/api/orders/open`, `/api/orders/filled`, `/api/orders/{orderNo}`, `/api/orders/available` | 미체결, 체결, 주문 상태, 주문가능금액 |
-| `/api/orders/buy`, `/api/orders/sell`, `/api/orders/cancel`, `/api/orders/modify` | 매수, 매도, 취소, 정정 (미리보기 → confirm. 토스증권은 시장가·지정가만, 취소는 남은 수량 전부만, 정정은 체결이 없는 주문만) |
-| `/api/stocks/{code}/investors`, `/api/stocks/{code}/investors/total`, `/api/market/investors`, `/api/stocks/{code}/strength`, `/api/stocks/{code}/after-hours`, `/api/stocks/{code}/short`, `/api/stocks/{code}/credit` | 투자자 수급, 체결강도, 시간외단일가, 공매도, 신용융자 (키움증권만) |
-| `/api/rankings/{kind}`, `/api/themes`, `/api/themes/{code}`, `/api/sectors`, `/api/sectors/investors`, `/api/sectors/{code}/stocks`, `/api/etf/{code}`, `/api/etfs`, `/api/news`, `/api/news/{id}` | 순위, 테마, 업종, ETF, 뉴스 (키움증권만) |
-| `/api/history`, `/api/pnl`, `/api/pnl/today`, `/api/journal` | 거래내역, 실현손익, 매매일지 (키움증권만) |
-| `/api/reservations`, `/api/reservations/buy`, `/api/reservations/sell`, `/api/reservations/cancel` | 예약주문 (키움증권만) |
-| `/api/conditions`, `/api/conditions/{seq}/search` | 조건검색 (키움증권만) |
-| `/api/probe/realtime` | 키움 실시간 접속 확인 (키움증권만) |
-| `/img/kiwoom-simple-auth-qr-normal.jpg`, `/img/kiwoom-simple-auth-qr.png` | 안내용 화면 캡처 (영웅문S# 간편인증: 일반 모드, 간편 모드) |
-| `/health` | 상태 확인 |
+| **Thị trường** | Giá hiện tại, chart nến ngày/tuần/phút, dư lệnh (sổ giá), thông tin niêm yết, tìm mã theo tên (1.515 mã HOSE/HNX/UPCOM nhúng sẵn), chỉ số VNINDEX/VN30/HNX/UPCOM, giao dịch khối ngoại |
+| **Decision-support** ⭐ | Phân tích kỹ thuật định lượng một mã (`analyze`): điểm tín hiệu −100…+100 với từng thành phần giải thích được (xu hướng, động lượng, khối lượng, vị trí giá, biến động) + cờ rủi ro chuyên biệt TTCK VN (sát trần/sàn, RSI quá nóng, phân kỳ độ rộng). Trạng thái thị trường (`market-scan`): regime VNINDEX. Quét danh mục (`portfolio-scan`): cờ tập trung, margin, T+2 chưa về, điểm từng vị thế |
+| **Tài khoản** | Danh mục (giá vốn, lãi/lỗ, số bán được ngay sau T+2), số dư tiền, sức mua/bán, lịch sử lệnh, khớp trong ngày |
+| **Giao dịch** | Mua/bán: thị giá (MTL), giới hạn (LO), ATO, ATC — xem trước → duyệt → mới đặt. Sửa lệnh (hủy-thay của DNSE), hủy lệnh. Chống gửi trùng, kiểm khớp sau đặt |
+| **An toàn** | Mọi lệnh phải có xem trước và duyệt. OTP trading token 8 giờ của DNSE (email/smart OTP). Key API không bao giờ lưu thô trên server |
 
-"키움증권만" 인 주소를 토스증권 사용자가 부르면, 중계 서버는 증권사에 아무것도 보내지 않고 501 (`NOT_SUPPORTED`) 로 답합니다.
+## Vì sao có lớp decision-support
 
-## 라이선스
+AI agent (Muse) là bộ não ra quyết định — nhưng nó chỉ quyết tốt khi có đầu vào đáng tin. Thay vì để agent tự tải hàng trăm nến rồi tự tính RSI/MACD (chậm, tốn token, dễ tính sai), relay tính sẵn **xác định** phía server:
 
-[MIT License](LICENSE). 소프트웨어는 "있는 그대로(AS IS)" 제공되며, 어떤 보증도 하지 않습니다.
-
-## 개발
-```bash
-npm ci
-npm test        # node:test (Node 22.18+ / 24 에서 .ts 를 바로 실행)
-npm run typecheck
-npm run build   # dist/ (서버에서는 Node 18.18 이상)
+```
+python3 stock_openapi_gw.py analyze HPG
+→ score: 47 (khả quan)
+  components: xu hướng +25 (giá trên MA20, MA20 trên MA50, MACD histogram dương…),
+              động lượng +8 (RSI14 58.3 — động lượng mạnh)…
+  riskFlags: ["giá cách kháng cự 28.900đ chỉ 1.2%"]
 ```
 
-## 문서
-- 설계: [docs/superpowers/specs/2026-12-09-kiwoom-gw-design.md](docs/superpowers/specs/2026-12-09-kiwoom-gw-design.md)
-- 여러 증권사(키움증권, 토스증권) 설계: [docs/superpowers/specs/2026-12-14-multi-broker-design.md](docs/superpowers/specs/2026-12-14-multi-broker-design.md)
-- 배포: [docs/deploy.md](docs/deploy.md)
+**Nguyên tắc: score không phải khuyến nghị mua/bán.** Mọi thành phần điểm đều kèm lý do đọc được bằng tiếng Việt. Relay không dùng mô hình ngôn ngữ bên trong — cùng dữ liệu nến thì cùng một kết quả, test được, không bịa số. Agent đọc phân tích này, kết hợp nhu cầu của bạn, rồi trình bày — **bạn** quyết định cuối cùng.
+
+## Kiến trúc
+
+```
+Bạn  ⇄  AI agent (Muse / Grok Bot)
+            │  chỉ một file python: stock_openapi_gw.py
+            ▼  HTTPS + combined key
+        RELAY (repo này, tự host)
+            │  HMAC-SHA256 HTTP signature
+            ▼
+        DNSE Open API ── tài khoản chứng khoán của bạn
+```
+
+- **stock_openapi_gw.py**: file python duy nhất agent tải về. Đọc combined key từ biến môi trường/kho bảo mật của agent, không bao giờ in key ra. Relay phục vụ file này tại `GET /stock_openapi_gw.py` kèm hướng dẫn agent tại `GET /guide`.
+- **Relay**: Hono + TypeScript, chạy Node ≥ 22 (strip types, không build step cho chạy thường). Xác thực, phân quyền, preview/chống trùng/ghi log, rồi ký HMAC gọi DNSE.
+- **DNSE Open API**: broker Việt Nam có API mở đầy đủ nhất hiện nay (giá, chart, đặt/sửa/hủy lệnh, OTP trading token).
+
+## Bảo mật: relay không lưu key thô của bạn
+
+- **Combined key** một giá trị: `<access token>.<base64url(api key)>.<base64url(api secret)>.<tiểu khoản>` — agent giữ trong kho bảo mật của agent, gửi kèm mỗi request qua HTTPS.
+- Relay chỉ lưu **sha256 của access token** và **vân tay sha256 của api key** (key pin). Key thô chỉ tồn tại trong bộ nhớ trong thời gian xử lý request.
+- **Key pin**: lần đầu dùng, relay ghim vân tay api key vào user. Đổi key lạ → từ chối. Tranh key giữa hai user → operator xử lý.
+- **OTP trading token**: DNSE yêu cầu OTP cho lệnh giao dịch. Agent không tự ý xin OTP — hỏi bạn đọc mã từ email DNSE, hoặc bạn duyệt smart OTP trong app EntradeX. Token sống 8 giờ, relay giữ trong RAM (không ghi đĩa).
+- Đổi/vô hiệu access token bất cứ lúc nào qua link cấp lại — key trong kho bảo mật agent cũ hết dùng được ngay.
+
+## TTCK Việt Nam — những điều agent và relay đã biết sẵn
+
+- **Lô chẵn 100** cổ phần (lô lẻ không bị cấm nhưng DNSE kiểm cuối).
+- **Biên trần/sàn**: HOSE ±7%, HNX ±10%, UPCOM ±15% quanh giá tham chiếu — relay chặn trước lệnh giới hạn ngoài biên.
+- **Phiên**: ATO 9:00–9:15 (HOSE), liên tục 9:15–11:30 & 13:00–14:30, ATC 14:30–14:45. Lệnh thị giá chỉ trong phiên liên tục.
+- **T+2**: cổ phiếu mua về tài khoản sau 2 ngày giao dịch — `sellableQty` trong danh mục là số bán được ngay.
+- Giá trong API là **đồng nguyên** (25.500đ = `25500`, không phải nghìn đồng như nhiều nguồn khác).
+- Sửa lệnh DNSE là **hủy-thay**: tiếp nhận sửa thì mã lệnh trong kết quả là mã MỚI.
+
+## Kết nối lần đầu (khoảng 15 phút)
+
+1. **Tạo API key DNSE**: đăng nhập [Entrade X của DNSE](https://www.dnse.com.vn) → mục API/Open API → đăng ký nhận api key + api secret. Tài khoản cần đăng ký phương thức OTP qua email nếu muốn giao dịch.
+2. **Chạy relay** (xem mục Tự host bên dưới) — hoặc dùng relay operator đã mở đăng ký.
+3. **Đăng ký user**: mở trang chủ relay → điền form (email, tên, quyền muốn dùng) → xác nhận email → operator duyệt → nhận email link mời.
+4. **Nhập key qua link mời**: link chỉ dùng một lần. Dán api key + api secret → relay kiểm chứng với DNSE → nếu nhiều tiểu khoản thì chọn một → nhận combined key hiển thị đúng một lần.
+5. **Đưa combined key cho agent**: cất vào kho bảo mật của agent dưới tên `STOCK_OPENAPI_GW_CREDENTIAL` (đừng dán vào khung chat — nó sẽ nằm trong lịch sử hội thoại). Agent tải `stock_openapi_gw.py` và `/guide` là xong.
+6. Thử: *"xem giá HPG"* — agent gọi relay, trả giá ngay.
+
+Từ lần sau: muốn giao dịch, agent sẽ hỏi mã OTP bạn nhận qua email DNSE (hoặc bạn bấm duyệt smart OTP trong app EntradeX) — token có hiệu lực 8 giờ.
+
+## Nói chuyện với agent thế nào
+
+| Bạn nói | Agent làm |
+|---|---|
+| "phân tích HPG" | `analyze HPG` → đọc score, thành phần, cờ rủi ro, trình bày lại kèm nhận định |
+| "thị trường hôm nay thế nào" | `market-scan` + `index VNINDEX` → regime, độ rộng, điểm số |
+| "danh mục của tôi có gì đáng lo" | `portfolio-scan` → cờ tập trung/margin/T+2, score từng mã |
+| "mua 100 HPG giá 25.500" | xem trước lệnh → bạn duyệt → `--confirm` → kiểm khớp |
+| "sửa lệnh 123456 thành giá 26.000" | xem trước → duyệt → cancel-replace |
+| "khối ngoại đang làm gì với VNM" | `investors VNM` |
+
+Agent được hướng dẫn trong `/guide`: không bao giờ đoán số lượng/kiểu lệnh — phải hỏi bạn; không bao giờ gửi lại lệnh khi mất kết nối (kiểm tra `orders`/`fills` trước); luôn đọc `riskFlags` trước khi đề xuất.
+
+## Tự host
+
+Yêu cầu: Node.js ≥ 22, một máy chủ có HTTPS (khuyến nghị sau Cloudflare — relay đọc `cf-connecting-ip` để chống brute-force; IP server khai báo trong biến môi trường để vẫn chạy được không qua Cloudflare).
+
+```bash
+git clone https://github.com/<bạn>/stock-openapi-gw.git
+cd stock-openapi-gw
+npm ci
+# cấu hình: cp pm2.config.example.cjs pm2.config.cjs rồi điền giá trị
+npm start          # hoặc pm2 start pm2.config.cjs
+```
+
+Kiểm tra: `npm run typecheck`, `npm test` (428 test), `npm run build`.
+
+Các biến môi trường, quy trình deploy, backup, xử lý tranh key, nâng cấp: **[docs/deploy.md](docs/deploy.md)**.
+
+## Relay lưu gì
+
+Trong `users.json` (quyền file 600): id/tên/email user, quyền, trạng thái, **sha256(access token)**, **vân tay sha256(api key)**, thời điểm đồng ý thông báo, lần dùng cuối. Trong `orders.jsonl`: nhật ký lệnh (mã, số lượng, giá, trạng thái — không key). **Không bao giờ** lưu api secret, access token thô, mã OTP, trading token (chỉ RAM).
+
+## Miễn trừ trách nhiệm
+
+Phần mềm nguồn mở (MIT), không kèm bảo đảm. Phân tích kỹ thuật của lớp decision-support là tính toán định lượng trên dữ liệu quá khứ — không phải khuyến nghị đầu tư, không dự báo tương lai. Giao dịch chứng khoán có rủi ro mất vốn; mọi quyết định lệnh là của bạn. Tác giả không liên quan DNSE — DNSE là nhãn hiệu của CTCP Chứng khoán DNSE.

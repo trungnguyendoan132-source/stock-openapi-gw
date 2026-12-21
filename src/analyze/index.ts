@@ -1,0 +1,276 @@
+/**
+ * Lớp decision-support cho TTCK Việt Nam: biến dữ liệu nến thô của broker thành phân tích định lượng
+ * có cấu trúc mà agent (Muse) dùng để ra quyết định. Hoàn toàn xác định (deterministic) —
+ * cùng dữ liệu nến thì cùng một kết quả, không mô hình ngôn ngữ, không gọi AI bên ngoài.
+ * Ba sản phẩm: phân tích một mã (analyzeStock), trạng thái thị trường qua VNINDEX (analyzeMarket),
+ * quét danh mục của user (analyzePortfolio — cờ rủi ro tập trung, margin, T+2, vị thế lỗ).
+ */
+
+import type { BalanceResult, DailyChartRow, IndexChartResult, IndexInfoResult, StockChartResult, StockInfoResult } from '../brokers/results.ts';
+import { sma, rsi, annualizedVolatility, maxDrawdown, offHigh, roc, type Bar } from './indicators.ts';
+import { scoreStock, type SignalLabel, type StockSignal } from './signals.ts';
+
+export type { SignalLabel, StockSignal };
+export { scoreStock };
+
+/** Một nến ngày có đủ giá — bỏ qua nến thiếu close/open */
+function barsOf(chart: StockChartResult | IndexChartResult): Bar[] {
+  // rows mới nhất trước → đảo lại thành cũ trước (chronological)
+  const out: Bar[] = [];
+  for (const row of [...chart.rows].reverse()) {
+    const r = row as DailyChartRow;
+    if (r.open === null || r.high === null || r.low === null || r.close === null) continue;
+    out.push({ open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume ?? 0 });
+  }
+  return out;
+}
+
+const round1 = (n: number | null) => (n === null ? null : Math.round(n * 10) / 10);
+const round2 = (n: number | null) => (n === null ? null : Math.round(n * 100) / 100);
+
+// ── Phân tích một mã ─────────────────────────────────
+
+export interface StockAnalysis {
+  code: string;
+  name: string | null;
+  /** Giá hiện tại theo nến cuối (đồng) */
+  price: number;
+  changeRate: number | null;
+  score: number;
+  label: SignalLabel;
+  components: StockSignal['components'];
+  riskFlags: string[];
+  dataNotes: string[];
+  indicators: {
+    sma20: number | null;
+    sma50: number | null;
+    sma100: number | null;
+    rsi14: number | null;
+    volatility20: number | null;
+    drawdownInSeries: number | null;
+    offSeriesHigh: number | null;
+    high52w: number | null;
+    low52w: number | null;
+  };
+  /** Vị trí trong biên trần/sàn hôm nay — chuyên biệt TTCK Việt Nam */
+  limits: { ceiling: number | null; floor: number | null; reference: number | null; roomToCeilingPct: number | null; roomToFloorPct: number | null };
+  /** Số nến đã dùng — agent biết độ tin cậy của phân tích */
+  barCount: number;
+  disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định';
+}
+
+/**
+ * Tổng hợp phân tích một mã từ chart ngày (đủ dài) + giá hiện tại (trần/sàn/tham chiếu).
+ * Trả null nếu chuỗi nến quá ngắn (<20) — agent phải nói với user là không đủ dữ liệu.
+ */
+export function analyzeStock(code: string, chart: StockChartResult, info: StockInfoResult | null): StockAnalysis | null {
+  const bars = barsOf(chart);
+  const reference = info && info.price !== null && info.change !== null ? info.price - info.change : null;
+  const result = scoreStock({ bars, ceiling: info?.upperLimit ?? null, floor: info?.lowerLimit ?? null, reference });
+  if (!result) return null;
+  const closes = result.bars.map((b) => b.close);
+  const price = closes[closes.length - 1];
+  const ceiling = info?.upperLimit ?? null;
+  const floor = info?.lowerLimit ?? null;
+  return {
+    code,
+    name: info?.name ?? null,
+    price,
+    changeRate: info?.changeRate ?? null,
+    score: result.signal.score,
+    label: result.signal.label,
+    components: result.signal.components,
+    riskFlags: result.signal.riskFlags,
+    dataNotes: result.signal.dataNotes,
+    indicators: {
+      sma20: round1(sma(closes, 20)),
+      sma50: round1(sma(closes, 50)),
+      sma100: round1(sma(closes, 100)),
+      rsi14: round1(rsi(closes)),
+      volatility20: round2(annualizedVolatility(closes, 20)),
+      drawdownInSeries: round1(maxDrawdown(closes)),
+      offSeriesHigh: round1(offHigh(closes)),
+      high52w: info?.high250 ?? null,
+      low52w: info?.low250 ?? null,
+    },
+    limits: {
+      ceiling, floor, reference,
+      roomToCeilingPct: ceiling !== null && reference !== null && reference > 0 ? round1(((ceiling - price) / reference) * 100) : null,
+      roomToFloorPct: floor !== null && reference !== null && reference > 0 ? round1(((price - floor) / reference) * 100) : null,
+    },
+    barCount: result.bars.length,
+    disclaimer: 'phân tích kỹ thuật định lượng, không phải khuyến nghị mua/bán — agent và user tự quyết định',
+  };
+}
+
+// ── Trạng thái thị trường (VNINDEX) ──────────────────
+
+export type MarketRegime = 'uptrend' | 'downtrend' | 'sideways' | 'không rõ';
+
+export interface MarketAnalysis {
+  index: string;
+  name: string;
+  /** Điểm hiện tại */
+  value: number | null;
+  changeRate: number | null;
+  regime: MarketRegime;
+  regimeDetail: string;
+  breadth: { rising: number | null; unchanged: number | null; falling: number | null; note: string | null };
+  indicators: {
+    sma20: number | null;
+    sma50: number | null;
+    rsi14: number | null;
+    volatility20: number | null;
+    drawdownInSeries: number | null;
+    roc20: number | null;
+  };
+  riskFlags: string[];
+  barCount: number;
+  disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định';
+}
+
+/**
+ * Trạng thái thị trường từ chart ngày của chỉ số + độ rộng (nếu indexInfo có).
+ * Regime: uptrend khi giá trên MA20 và MA20 trên MA50; downtrend ngược lại; còn lại sideways.
+ */
+export function analyzeMarket(index: IndexInfoResult | null, chart: IndexChartResult): MarketAnalysis {
+  const bars = barsOf(chart);
+  const closes = bars.map((b) => b.close);
+  const price = closes.length ? closes[closes.length - 1] : null;
+  const s20 = sma(closes, 20);
+  const s50 = sma(closes, 50);
+  const flags: string[] = [];
+
+  let regime: MarketRegime = 'không rõ';
+  let detail = 'thiếu dữ liệu nến để phân loại';
+  if (price !== null && s20 !== null && s50 !== null) {
+    if (price > s20 && s20 > s50) {
+      regime = 'uptrend';
+      detail = 'chỉ số trên MA20 và MA20 trên MA50 — xu hướng tăng';
+    } else if (price < s20 && s20 < s50) {
+      regime = 'downtrend';
+      detail = 'chỉ số dưới MA20 và MA20 dưới MA50 — xu hướng giảm';
+    } else {
+      regime = 'sideways';
+      detail = 'MA20/MA50 chưa xếp một chiều — đi ngang/chuyển pha';
+    }
+  }
+  const r = rsi(closes);
+  if (r !== null && r >= 70) flags.push(`RSI chỉ số ${r.toFixed(1)} — thị trường quá nóng, dễ rung lắc`);
+  if (r !== null && r <= 30) flags.push(`RSI chỉ số ${r.toFixed(1)} — thị trường quá bán/hoảng loạn`);
+  const dd = maxDrawdown(closes);
+  if (dd !== null && dd < -15) flags.push(`từng drawdown ${dd.toFixed(1)}% trong chuỗi — thị trường từng sập`);
+
+  let breadthNote: string | null = null;
+  if (index && index.rising !== null && index.falling !== null && index.rising + index.falling > 0) {
+    const ratio = index.rising / (index.rising + index.falling);
+    breadthNote = `${index.rising} tăng / ${index.falling} giảm / ${index.unchanged ?? 0} đứng — tỉ lệ tăng ${(ratio * 100).toFixed(0)}%`;
+    if (ratio > 0.7) flags.push('độ rộng rất tích cực (>70% mã tăng) — hưng phấn lan tỏa');
+    if (ratio < 0.3) flags.push('độ rộng rất tiêu cực (<30% mã tăng) — bán lan tỏa');
+    // Phân kỳ độ rộng: chỉ số tăng mà đa số giảm là điểm yếu
+    if (index.changeRate !== null && index.changeRate > 0.5 && ratio < 0.4) flags.push('PHÂN KỲ: chỉ số tăng nhưng đa số mã giảm — điểm số do nhóm vốn hóa lớn kéo, thận trọng');
+  }
+
+  return {
+    index: chart.code,
+    name: index?.name ?? chart.name,
+    value: index?.price ?? price,
+    changeRate: index?.changeRate ?? null,
+    regime,
+    regimeDetail: detail,
+    breadth: { rising: index?.rising ?? null, unchanged: index?.unchanged ?? null, falling: index?.falling ?? null, note: breadthNote },
+    indicators: {
+      sma20: round1(s20),
+      sma50: round1(s50),
+      rsi14: round1(r),
+      volatility20: round2(annualizedVolatility(closes, 20)),
+      drawdownInSeries: round1(dd),
+      roc20: round1(roc(closes, 20)),
+    },
+    riskFlags: flags,
+    barCount: bars.length,
+    disclaimer: 'trạng thái thị trường định lượng theo chỉ số, không phải dự báo — agent và user tự quyết định',
+  };
+}
+
+// ── Quét danh mục ────────────────────────────────────
+
+export interface PortfolioPositionScan {
+  code: string;
+  name: string;
+  qty: number | null;
+  profitRate: number | null;
+  /** Tỉ trọng trong danh mục theo giá trị hiện tại (%) */
+  weightPct: number | null;
+  /** Điểm tín hiệu kỹ thuật nếu đủ dữ liệu nến */
+  score: number | null;
+  label: SignalLabel | null;
+  flags: string[];
+}
+
+export interface PortfolioScan {
+  positions: PortfolioPositionScan[];
+  /** Cờ rủi ro cấp danh mục — agent phải đọc trước */
+  portfolioFlags: string[];
+  totals: BalanceResult['totals'];
+  /** Tỉ trọng tiền mặt/tài sản nếu ước được (%) */
+  cashWeightPct: number | null;
+  positionsWithoutData: string[];
+  disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định';
+}
+
+/**
+ * Quét danh mục: cờ tập trung, vị thế lỗ sâu, margin (ước từ tài sản vs tiền), T+2.
+ * scores: map mã → StockAnalysis đã phân tích riêng (route tự lặp gọi). Thiếu mã thì score null.
+ */
+export function scanPortfolio(balance: BalanceResult, scores: ReadonlyMap<string, StockAnalysis | null>): PortfolioScan {
+  const positions: PortfolioPositionScan[] = [];
+  const flags: string[] = [];
+  const noData: string[] = [];
+  const totalEval = balance.holdings.reduce((a, h) => a + (h.evalAmount ?? 0), 0);
+
+  for (const h of balance.holdings) {
+    const analysis = scores.get(h.code) ?? null;
+    if (!scores.has(h.code) || scores.get(h.code) === null) noData.push(h.code);
+    const weight = totalEval > 0 && h.evalAmount !== null ? (h.evalAmount / totalEval) * 100 : null;
+    const posFlags: string[] = [...(analysis?.riskFlags ?? [])];
+    if (weight !== null && weight > 40) posFlags.push(`tỉ trọng ${weight.toFixed(0)}% danh mục — tập trung quá mức một mã`);
+    else if (weight !== null && weight > 25) posFlags.push(`tỉ trọng ${weight.toFixed(0)}% danh mục — khá tập trung`);
+    if (h.profitRate !== null && h.profitRate < -20) posFlags.push(`đang lỗ ${h.profitRate.toFixed(1)}% — vị thế lỗ sâu, cần quyết định cắt hay giữ có lý do`);
+    if (h.qty !== null && h.sellableQty !== null && h.sellableQty < h.qty) posFlags.push(`${h.qty - h.sellableQty}cp chưa về (T+2) — chưa bán được ngay`);
+    positions.push({
+      code: h.code,
+      name: h.name,
+      qty: h.qty,
+      profitRate: h.profitRate,
+      weightPct: weight !== null ? Math.round(weight * 10) / 10 : null,
+      score: analysis?.score ?? null,
+      label: analysis?.label ?? null,
+      flags: posFlags,
+    });
+  }
+
+  positions.sort((a, b) => (b.weightPct ?? 0) - (a.weightPct ?? 0));
+  if (balance.holdings.length === 1 && totalEval > 0) flags.push('danh mục chỉ một mã — rủi ro tập trung tối đa');
+  const losing = positions.filter((p) => (p.profitRate ?? 0) < -10).length;
+  if (losing >= Math.ceil(positions.length / 2) && positions.length > 1) flags.push(`${losing}/${positions.length} vị thế lỗ trên 10% — danh mục đang thua thiệt lan rộng`);
+
+  // Ước tỉ trọng tiền: tài sản ước tính trừ giá trị cổ phiếu
+  let cashWeightPct: number | null = null;
+  const assets = balance.totals.estimatedAssets;
+  if (assets !== null && assets > 0) {
+    const cash = assets - totalEval;
+    cashWeightPct = Math.round((cash / assets) * 1000) / 10;
+    if (cash < 0) flags.push(`giá trị cổ phiếu vượt tài sản ròng ước tính ${Math.abs(cash).toLocaleString('vi-VN')}đ — đang dùng margin, rủi ro đòn bẩy`);
+    else if (cashWeightPct < 10) flags.push(`tiền mặt chỉ còn ${cashWeightPct.toFixed(0)}% tài sản — gần full margin/full cổ, không còn dư địa mua khi thị trường chỉnh`);
+  }
+
+  return {
+    positions,
+    portfolioFlags: flags,
+    totals: balance.totals,
+    cashWeightPct,
+    positionsWithoutData: noData,
+    disclaimer: 'quét rủi ro định lượng trên danh mục hiện tại, không phải khuyến nghị — agent và user tự quyết định',
+  };
+}

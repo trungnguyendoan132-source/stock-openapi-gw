@@ -1,9 +1,8 @@
 /**
- * 환경 변수 → 설정. 증권사 키(키움 앱 키·시크릿 키, 토스 client_id·client_secret)는 여기 없다 (사용자가 요청마다 보냄).
+ * Biến môi trường → cấu hình. API key/secret DNSE của user không nằm ở đây (user gửi theo từng request).
  */
 
 import type { AccessConfig } from './access.ts';
-import type { Endpoints } from './brokers/kiwoom/client.ts';
 
 export interface Config {
   host: string;
@@ -12,22 +11,21 @@ export interface Config {
   publicOrigin: string;
   serverIp: string;
   access: AccessConfig;
-  endpoints: Endpoints;
-  /** 토스증권. enabled: TOSS_ENABLED (비우거나 1 이면 켬, 0 이면 끔). rest: TOSS_REST (끝의 / 는 뗀다) */
-  toss: { enabled: boolean; rest: string };
-  /** 메일 발송 (Cloudflare Email Sending). EMAIL_ACCOUNT_ID, EMAIL_API_TOKEN, EMAIL_FROM 이 모두 있어야 켜진다 */
+  /** DNSE OpenAPI. rest: DNSE_REST (bỏ / cuối), version: DNSE_API_VERSION (header version ghim hành vi API) */
+  dnse: { rest: string; version: string };
+  /** Gửi mail (Cloudflare Email Sending). EMAIL_ACCOUNT_ID, EMAIL_API_TOKEN, EMAIL_FROM đủ cả ba mới bật */
   email: { accountId: string; apiToken: string; from: string } | null;
-  /** 운영자 연락처 (OPERATOR_CONTACT). 메일의 reply_to */
+  /** Liên hệ người vận hành (OPERATOR_CONTACT). reply_to của mail */
   operatorContact: string | null;
-  /** 메일 예산: 한국 시간 하루 종류별, 월 합계 */
+  /** Ngân sách mail: theo ngày giờ VN từng loại, và tháng tổng */
   mailBudget: { confirm: number; recover: number; admin: number; monthly: number };
-  /** 공개 신청 화면의 Turnstile. 키 둘이 모두 있어야 켜진다 */
+  /** Turnstile của màn hình đăng ký công khai. Đủ hai khóa mới bật */
   turnstile: { siteKey: string; secretKey: string } | null;
 }
 
 /**
- * 운영자 발송(mailBudget.admin) 중 거절 알림(한 건 거절, 대기 전부 거절, 30일 자동 거절)이 쓰지 않고 남겨 두는 그날 마지막 통수.
- * 승인·재발급·동의 메일은 이 몫까지 쓴다
+ * Phần dành riêng trong ngân sách mail người vận hành (mailBudget.admin) mà thông báo từ chối không dùng.
+ * Mail duyệt/cấp lại/đồng ý được dùng tới cả phần này
  */
 export const ADMIN_MAIL_RESERVE = 10;
 
@@ -35,43 +33,28 @@ type EnvMap = Record<string, string | undefined>;
 
 function required(env: EnvMap, name: string): string {
   const v = env[name]?.trim();
-  if (!v) throw new Error(`환경 변수 ${name} 가 필요합니다.`);
+  if (!v) throw new Error(`Cần biến môi trường ${name}.`);
   return v;
 }
 
 function optionalInt(env: EnvMap, name: string, fallback: number): number {
   const v = env[name]?.trim();
   if (!v) return fallback;
-  if (!/^[0-9]+$/.test(v)) throw new Error(`환경 변수 ${name} 는 0 이상의 정수여야 합니다.`);
+  if (!/^[0-9]+$/.test(v)) throw new Error(`Biến môi trường ${name} phải là số nguyên không âm.`);
   return Number(v);
 }
 
-/** 비었거나 1: 켬, 0: 끔. 그 밖의 값은 시작하지 않는다 (실제 돈이 오가는 증권사가 오타로 켜지거나 꺼지지 않게) */
-function onOff(env: EnvMap, name: string): boolean {
-  const v = env[name]?.trim();
-  if (!v || v === '1') return true;
-  if (v === '0') return false;
-  throw new Error(`환경 변수 ${name} 는 0 또는 1 이어야 합니다 (비워 두면 1).`);
-}
-
-/** 토스증권 주소: https:// 만 (client id·시크릿·토큰이 암호화 없이 오가지 않게). 비우면 공식 주소, 끝의 / 는 뗀다 */
-function tossRest(env: EnvMap): string {
-  const v = (env.TOSS_REST?.trim() || 'https://openapi.tossinvest.com').replace(/\/+$/, '');
-  if (!v.startsWith('https://')) throw new Error('환경 변수 TOSS_REST 는 https:// 로 시작하는 주소여야 합니다 (비워 두면 https://openapi.tossinvest.com).');
+/** Địa chỉ DNSE: chỉ https:// (api key/secret/chữ ký không được đi không mã hóa). Bỏ trống = địa chỉ chính thức */
+function dnseRest(env: EnvMap): string {
+  const v = (env.DNSE_REST?.trim() || 'https://openapi.dnse.com.vn').replace(/\/+$/, '');
+  if (!v.startsWith('https://')) throw new Error('Biến môi trường DNSE_REST phải là địa chỉ https:// (bỏ trống = https://openapi.dnse.com.vn).');
   return v;
 }
 
-/** 키움 주소: 암호화된 주소(https://, wss://)만 (앱 키·시크릿·토큰이 암호화 없이 오가지 않게). 비우면 공식 주소 */
-function kiwoomUrl(env: EnvMap, name: string, scheme: 'https://' | 'wss://', fallback: string): string {
-  const v = env[name]?.trim() || fallback;
-  if (!v.startsWith(scheme)) throw new Error(`환경 변수 ${name} 는 ${scheme} 로 시작하는 주소여야 합니다 (비워 두면 ${fallback}).`);
-  return v;
-}
-
-/** 공개 주소: 에이전트가 통합 키를 이 주소로 보낸다. 암호화된 주소(https://)만 */
+/** Địa chỉ công khai: agent gửi combined key tới địa chỉ này. Chỉ https:// */
 function publicOrigin(env: EnvMap): string {
   const v = required(env, 'PUBLIC_ORIGIN').trim().replace(/\/+$/, '');
-  if (!v.startsWith('https://')) throw new Error('환경 변수 PUBLIC_ORIGIN 은 https:// 로 시작하는 주소여야 합니다.');
+  if (!v.startsWith('https://')) throw new Error('Biến môi trường PUBLIC_ORIGIN phải là địa chỉ https://.');
   return v;
 }
 
@@ -92,19 +75,9 @@ export function loadConfig(env: EnvMap = process.env): Config {
       aud: env.ACCESS_AUD?.trim() ?? '',
       adminEmails: (env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim()).filter(Boolean),
     },
-    endpoints: {
-      real: {
-        rest: kiwoomUrl(env, 'KIWOOM_REAL_REST', 'https://', 'https://api.kiwoom.com'),
-        ws: kiwoomUrl(env, 'KIWOOM_REAL_WS', 'wss://', 'wss://api.kiwoom.com:10000'),
-      },
-      mock: {
-        rest: kiwoomUrl(env, 'KIWOOM_MOCK_REST', 'https://', 'https://mockapi.kiwoom.com'),
-        ws: kiwoomUrl(env, 'KIWOOM_MOCK_WS', 'wss://', 'wss://mockapi.kiwoom.com:10000'),
-      },
-    },
-    toss: {
-      enabled: onOff(env, 'TOSS_ENABLED'),
-      rest: tossRest(env),
+    dnse: {
+      rest: dnseRest(env),
+      version: env.DNSE_API_VERSION?.trim() || '2026-07-23',
     },
     email: emailAccountId && emailApiToken && emailFrom ? { accountId: emailAccountId, apiToken: emailApiToken, from: emailFrom } : null,
     operatorContact: env.OPERATOR_CONTACT?.trim() || null,

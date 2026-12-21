@@ -1,6 +1,6 @@
 /**
- * 종목명: 중계 서버는 증권사 키가 없어 스스로 조회하지 못한다. 그래서 사용자의 조회 응답이 지나갈 때 종목코드와 종목명을 배워 두고,
- * 주문 기록에 그 이름을 같이 적고, 관리 화면이 보여 준다
+ * Tên mã: relay học tên từ response đi ngang và tra thêm trong danh mục niêm yết nhúng,
+ * ghi tên vào nhật ký lệnh và hiển thị ở màn hình quản trị
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,191 +9,180 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/app.ts';
 import { OrderLog, parseOrderFilter, type OrderEntry } from '../src/audit.ts';
-import { keyFingerprint } from '../src/brokers/kiwoom/index.ts';
-import { KiwoomClient } from '../src/brokers/kiwoom/client.ts';
 import { StockNames } from '../src/stock-names.ts';
-import { Store } from '../src/store.ts';
-import { ENDPOINTS, FakeKiwoom, currentConsent, kiwoomOnly } from './helpers.ts';
+import { sha256, Store } from '../src/store.ts';
+import { searchListing } from '../src/brokers/dnse/listing.ts';
+import { bearer, currentConsent, dnseOnly, FAKE_API_KEY, FakeDnse, fakeDnseDeps, seedOrderPipeline } from './helpers.ts';
 
-const APP_KEY = 'APPKEY-SECRET-LOOKING-123';
-const SECRET = 'SECRETKEY-VERY-PRIVATE-456';
 const tmp = () => mkdtempSync(join(tmpdir(), 'kgw-names-'));
 
-// ── 배우기 ────────────────────────────────────────────────
+// ── Học ────────────────────────────────────────────────
 
-test('learnFrom picks up every code with a name in an answer, however deep, and gives the answer back untouched', () => {
+test('learnFrom nhặt mọi mã có tên trong response dù sâu cỡ nào, trả response nguyên vẹn', () => {
   const names = new StockNames();
   const answer = {
-    code: '005930', name: '삼성전자', price: 75000,
-    holdings: [{ code: '000660', name: ' SK하이닉스 ', qty: 1 }, { code: '0000J0', name: 'KODEX 예시', qty: 2 }],
-    nested: { rows: [{ code: '035720', name: '카카오' }] },
+    code: 'HPG', name: 'Tập đoàn Hòa Phát', price: 25500,
+    holdings: [{ code: 'VNM', name: ' Vinamilk ', qty: 100 }, { code: 'FUEVFVND', name: 'ETF Diamond', qty: 200 }],
+    nested: { rows: [{ code: 'FPT', name: 'FPT Corp' }] },
   };
-  assert.equal(names.learnFrom(answer), answer, 'the same object comes back');
-  assert.equal(names.get('005930'), '삼성전자');
-  assert.equal(names.get('000660'), 'SK하이닉스', 'trimmed');
-  assert.equal(names.get('0000J0'), 'KODEX 예시', 'codes with letters');
-  assert.equal(names.get('035720'), '카카오');
-  assert.equal(names.get('999999'), undefined);
+  assert.equal(names.learnFrom(answer), answer, 'trả cùng object');
+  assert.equal(names.get('HPG'), 'Tập đoàn Hòa Phát');
+  assert.equal(names.get('VNM'), 'Vinamilk', 'trim');
+  assert.equal(names.get('FUEVFVND'), 'ETF Diamond', 'mã dài');
+  assert.equal(names.get('FPT'), 'FPT Corp');
+  assert.equal(names.get('XXXXX'), undefined);
 });
 
-test('learnFrom leaves out what is not a stock or has no usable name', () => {
+test('learnFrom bỏ qua cái không phải mã CK hoặc không có tên dùng được', () => {
   const names = new StockNames();
   names.learnFrom([
-    { code: '001', name: '코스피' },            // 지수 코드는 종목코드가 아니다
-    { code: '005930', name: '' },
-    { code: '000660', name: null },
-    { code: 35720, name: '카카오' },
-    { code: '035420', name: 'x'.repeat(61) },
-    { code: '005935', stockName: '삼성전자우' },
+    { code: '12', name: 'quá ngắn' },
+    { code: '123456', name: 'thuần số (mã lệnh?)' },
+    { code: 'HPG', name: '' },
+    { code: 'VNM', name: null },
+    { code: 35720, name: 'số' },
+    { code: 'FPT', name: 'x'.repeat(81) },
+    { code: 'VCB', stockName: 'không phải trường name' },
     null, 'text', 7,
   ]);
-  for (const code of ['001', '005930', '000660', '035720', '035420', '005935']) assert.equal(names.get(code), undefined, code);
+  for (const code of ['12', '123456', 'HPG', 'VNM', 'FPT', 'VCB']) assert.equal(names.get(code), searchListing(code)?.name, code);
 });
 
-test('a later name for the same code replaces the earlier one', () => {
+test('tên mới của cùng mã thay tên cũ trong bản đồ học', () => {
   const names = new StockNames();
-  names.learnFrom({ code: '005930', name: '삼성전자' });
-  names.learnFrom({ code: '005930', name: '삼성전자(주)' });
-  assert.equal(names.get('005930'), '삼성전자(주)');
+  names.learnFrom({ code: 'HPG', name: 'Hòa Phát' });
+  names.learnFrom({ code: 'HPG', name: 'Tập đoàn Hòa Phát' });
+  assert.equal(names.get('HPG'), 'Tập đoàn Hòa Phát');
 });
 
-// ── 파일 ─────────────────────────────────────────────────
+test('mã có trong danh mục nhúng thì get ra tên dù chưa học lần nào', () => {
+  const names = new StockNames();
+  assert.equal(names.get('HPG'), searchListing('HPG')?.name);
+  assert.notEqual(names.get('HPG'), undefined);
+});
 
-test('names are kept in a file and read back; the file is written only when something new was learned', () => {
+// ── File ───────────────────────────────────────────────
+
+test('tên giữ trong file và đọc lại được; chỉ ghi file khi học được cái mới', () => {
   const file = join(tmp(), 'stock-names.json');
   const names = new StockNames(file);
-  assert.ok(!existsSync(file), 'nothing to write yet');
-  names.learnFrom({ code: '001', name: '코스피' });
-  assert.ok(!existsSync(file), 'nothing learned, nothing written');
-  names.learnFrom({ code: '005930', name: '삼성전자' });
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { '005930': '삼성전자' });
+  assert.ok(!existsSync(file), 'chưa có gì để ghi');
+  names.learnFrom({ code: '12', name: 'không phải mã' });
+  assert.ok(!existsSync(file), 'không học được gì thì không ghi');
+  names.learnFrom({ code: 'HPG', name: 'Tên học được' });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { HPG: 'Tên học được' });
 
-  writeFileSync(file, JSON.stringify({ '005930': '삼성전자', '000660': '손으로 고친 이름' }));
-  names.learnFrom({ code: '005930', name: '삼성전자' });
-  assert.equal(JSON.parse(readFileSync(file, 'utf8'))['000660'], '손으로 고친 이름', 'the same name again does not rewrite the file');
+  writeFileSync(file, JSON.stringify({ HPG: 'Tên học được', VNM: 'Tên sửa tay' }));
+  names.learnFrom({ code: 'HPG', name: 'Tên học được' });
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).VNM, 'Tên sửa tay', 'tên y hệt không ghi lại file');
 
   const again = new StockNames(file);
-  assert.equal(again.get('005930'), '삼성전자');
-  assert.equal(again.get('000660'), '손으로 고친 이름');
+  assert.equal(again.get('HPG'), 'Tên học được', 'bản đồ học thắng danh mục nhúng');
+  assert.equal(again.get('VNM'), 'Tên sửa tay');
 });
 
-test('a file that cannot be read starts empty instead of stopping the server', () => {
+test('file không đọc được thì bắt đầu rỗng thay vì dừng server', () => {
   const file = join(tmp(), 'stock-names.json');
   writeFileSync(file, '{ not json');
   const names = new StockNames(file);
-  assert.equal(names.get('005930'), undefined);
-  names.learnFrom({ code: '005930', name: '삼성전자' });
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { '005930': '삼성전자' });
+  names.learnFrom({ code: 'HPG', name: 'Tên học được' });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { HPG: 'Tên học được' });
 
-  writeFileSync(file, JSON.stringify(['005930', { '000660': 7 }]));
-  assert.equal(new StockNames(file).get('005930'), undefined, 'a file of another shape too');
+  writeFileSync(file, JSON.stringify(['HPG', { VNM: 7 }]));
+  assert.equal(new StockNames(file).get('HPG'), searchListing('HPG')?.name, 'file hình thức khác cũng vậy — rơi về danh mục nhúng');
 });
 
-// ── 서버: 조회에서 배우고, 주문 기록에 적는다 ────────────────────────
+// ── Server: học từ tra cứu, ghi vào nhật ký lệnh ───────
 
 function setup() {
   const dir = tmp();
   const store = new Store(join(dir, 'users.json'));
-  const fake = new FakeKiwoom();
+  const fake = new FakeDnse();
   const orderLog = new OrderLog(join(dir, 'orders.jsonl'));
   const stockNames = new StockNames(join(dir, 'stock-names.json'));
   const app = createApp({
-    store, brokers: kiwoomOnly({ client: new KiwoomClient(ENDPOINTS, fake.fetch), fillCheckWaitsMs: [0, 0, 0] }), orderLog, stockNames,
+    store, brokers: dnseOnly(fakeDnseDeps(fake)), orderLog, stockNames,
     admin: { verify: async (jwt) => (jwt === 'good' ? 'boss@example.com' : null) },
     site: { publicOrigin: 'https://gw.test', serverIp: '127.0.0.1' },
   });
-  const user = store.createUser({ name: '홍길동', mode: 'mock', permissions: ['info', 'balance', 'buy', 'sell'] });
+  const user = store.createUser({ name: 'Nguyễn Văn A', mode: 'real', permissions: ['info', 'balance', 'buy', 'sell'] });
   const { token } = store.redeemInvite(store.createInvite(user.id))!;
-  store.updateUser(user.id, { consent: currentConsent(), keyPin: keyFingerprint(APP_KEY) });
-  const headers = { authorization: `Bearer ${token}.${APP_KEY}.${SECRET}` };
+  store.updateUser(user.id, { consent: currentConsent(), keyPin: sha256(`dnse-api-key:${FAKE_API_KEY}`) });
+  const headers = { authorization: bearer(token).get('authorization')! };
   const get = (path: string) => app.request(path, { headers });
   const post = (path: string, body: unknown) =>
     app.request(path, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const adminGet = (path: string) => app.request(path, { headers: { 'cf-access-jwt-assertion': 'good' } });
-  return { fake, orderLog, stockNames, user, get, post, adminGet };
+  return { fake, orderLog, stockNames, user, token, get, post, adminGet };
 }
 
-const QUOTE = { body: { return_code: 0, stk_cd: '005930', stk_nm: '삼성전자', cur_prc: '-75000', pred_pre: '-100', flu_rt: '-0.13', trde_qty: '10' } };
-const BUY_OK = { body: { return_code: 0, return_msg: '매수주문이 완료되었습니다', ord_no: '0000123' } };
-
-test('a quote teaches the name, and the order that follows carries it in the order log', async () => {
-  const { fake, orderLog, stockNames, get, post } = setup();
-  fake.reply('/api/dostk/stkinfo', QUOTE);
-  assert.equal((await get('/api/stocks/005930')).status, 200);
-  assert.equal(stockNames.get('005930'), '삼성전자');
-
-  fake.reply('/api/dostk/ordr', BUY_OK);
-  assert.equal((await post('/api/orders/buy', { code: '005930', qty: 1, type: 'market', confirm: true })).status, 200);
-  assert.equal(orderLog.recent(1)[0].name, '삼성전자');
-});
-
-test('an order for a stock nobody looked up is logged without a name, and nothing extra is asked of the broker', async () => {
+test('lệnh đặt xong ghi tên mã (danh mục nhúng) vào nhật ký', async () => {
   const { fake, orderLog, post } = setup();
-  fake.reply('/api/dostk/ordr', BUY_OK);
-  assert.equal((await post('/api/orders/buy', { code: '000660', qty: 1, type: 'market', confirm: true })).status, 200);
-  assert.ok(!('name' in orderLog.recent(1)[0]), 'no name field');
-  const ids = fake.apiCalls().map((x) => x.headers['api-id']);
-  assert.equal(ids[0], 'kt10000');
-  assert.ok(!ids.includes('ka10001') && !ids.includes('ka10099'), 'the broker is not asked for the name');
+  seedOrderPipeline(fake);
+  // Xác thực OTP trước để có trading token
+  await post('/api/otp/verify', { otpType: 'email_otp', passcode: '123456' });
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market', confirm: true });
+  assert.equal(r.status, 200, JSON.stringify(await r.json()));
+  const entry = orderLog.recent(1)[0];
+  assert.equal(entry.name, searchListing('HPG')?.name);
+  });
+
+test('tra cứu giá không hỏi thêm gì của broker để lấy tên', async () => {
+  const { fake, get } = setup();
+  fake.stub('/price/HPG/latest', { body: { price: 25.5, volume: 1000, time: '10:00:00' } });
+  fake.stub('/price/HPG/secdef', { body: [{ boardId: 'G1', marketId: 'STO', basicPrice: 25, ceilingPrice: 26.75, floorPrice: 23.25 }] });
+  const r = await get('/api/stocks/HPG');
+  assert.equal(r.status, 200);
+  // DNSE market data không có endpoint tên riêng — tên lấy từ danh mục nhúng, không gọi thêm
+  const paths = fake.apiCalls().map((c) => new URL(c.url).pathname);
+  assert.ok(paths.every((p) => p.startsWith('/price/') || p === '/accounts'), JSON.stringify(paths));
 });
 
-test('the balance teaches the names of what the user holds', async () => {
-  const { fake, stockNames, get } = setup();
-  fake.reply('/api/dostk/acnt', { body: { return_code: 0, acnt_evlt_remn_indv_tot: [{ stk_cd: 'A000660', stk_nm: 'SK하이닉스', rmnd_qty: '000000000000001', cur_prc: '-00000200000' }] } });
-  assert.equal((await get('/api/balance')).status, 200);
-  assert.equal(stockNames.get('000660'), 'SK하이닉스');
-});
-
-// ── 관리 화면 ────────────────────────────────────────────
+// ── Màn hình quản trị ──────────────────────────────────
 
 function line(over: Partial<OrderEntry>): OrderEntry {
   return {
-    at: '2026-12-09T01:00:00.000Z', userId: 'u1', userName: '홍길동', email: null, mode: 'mock', broker: 'kiwoom', side: 'buy',
-    code: '005930', qty: 1, type: 'market', price: null, outcome: 'accepted', orderNo: '1', message: '', ...over,
+    at: '2026-12-09T01:00:00.000Z', userId: 'u1', userName: 'Nguyễn Văn A', email: null, mode: 'real', broker: 'dnse', side: 'buy',
+    code: 'HPG', qty: 100, type: 'market', price: null, outcome: 'accepted', orderNo: '1', message: '', ...over,
   };
 }
 const rowsOf = (html: string) => [...(html.split('<h2 id="orders">')[1] ?? html).matchAll(/<tr><td[ >][\s\S]*?<\/tr>/g)].map((m) => m[0]);
 
-test('the order log shows the name under the code: the one written in the line, or else the one the server knows now', async () => {
+test('nhật ký lệnh hiện tên dưới mã: tên ghi trong dòng, không thì tên server biết (danh mục nhúng)', async () => {
   const { orderLog, stockNames, adminGet } = setup();
-  orderLog.append(line({ at: '2026-12-09T01:00:00.000Z', code: '005930', name: '삼성전자' }));
-  orderLog.append(line({ at: '2026-12-09T01:01:00.000Z', code: '000660' }));                 // 이름 없이 적힌 옛 줄
-  orderLog.append(line({ at: '2026-12-09T01:02:00.000Z', code: '035720' }));                 // 아무도 조회한 적 없는 종목
-  orderLog.append(line({ at: '2026-12-09T01:03:00.000Z', code: '005930', name: '<b>옛이름</b>' }));
-  stockNames.learnFrom([{ code: '000660', name: 'SK하이닉스' }, { code: '005930', name: '삼성전자 새이름' }]);
+  orderLog.append(line({ at: '2026-12-09T01:00:00.000Z', code: 'HPG', name: 'Tên ghi trong dòng' }));
+  orderLog.append(line({ at: '2026-12-09T01:01:00.000Z', code: 'HPG' }));
+  orderLog.append(line({ at: '2026-12-09T01:02:00.000Z', code: 'ZZZZZ' }));
+  orderLog.append(line({ at: '2026-12-09T01:03:00.000Z', code: 'HPG', name: '<b>tên cũ</b>' }));
+  stockNames.learnFrom({ code: 'HPG', name: 'Tên học sau' });
 
   const html = await (await adminGet('/admin')).text();
-  const [d, c, b, a] = rowsOf(html);
-  assert.ok(a.includes('<td class="stock">005930<br><span class="muted">삼성전자</span></td>'), 'the name written with the order wins');
-  assert.ok(b.includes('<td class="stock">000660<br><span class="muted">SK하이닉스</span></td>'), 'an old line gets the name the server knows');
-  assert.ok(c.includes('<td class="stock">035720</td>'), 'no name: the code alone');
-  assert.ok(d.includes('&lt;b&gt;옛이름&lt;/b&gt;') && !d.includes('<b>옛이름'), 'escaped');
+  const rows = rowsOf(html);
+  assert.ok(rows[3].includes('<td class="stock">HPG<br><span class="muted">Tên ghi trong dòng</span></td>'), 'tên ghi cùng lệnh thắng: ' + rows[3]);
+  assert.ok(rows[2].includes('Tên học sau'), 'dòng cũ không tên lấy tên server biết (học được): ' + rows[2]);
+  assert.ok(rows[1].includes('<td class="stock">ZZZZZ</td>'), 'không tên: chỉ mã');
+  assert.ok(rows[0].includes('&lt;b&gt;tên cũ&lt;/b&gt;') && !rows[0].includes('<b>tên cũ'), 'escape');
 
   const user = await (await adminGet('/admin/users/u1/orders')).text();
-  assert.ok(user.includes('<span class="muted">SK하이닉스</span>'), 'the same on the page of one user');
+  assert.ok(user.includes('Tên học sau'), 'trang một user cũng vậy');
 });
 
-test('the stock box of the filter also finds by a part of the name', async () => {
+test('ô mã trong bộ lọc tìm được cả theo một phần tên', async () => {
   const { orderLog, stockNames, adminGet } = setup();
-  orderLog.append(line({ at: '2026-12-09T01:00:00.000Z', code: '005930', name: '삼성전자' }));
-  orderLog.append(line({ at: '2026-12-09T01:01:00.000Z', code: '000660' }));
-  orderLog.append(line({ at: '2026-12-09T01:02:00.000Z', code: '005935', name: '삼성전자우' }));
-  stockNames.learnFrom({ code: '000660', name: 'SK하이닉스' });
+  orderLog.append(line({ at: '2026-12-09T01:00:00.000Z', code: 'HPG', name: 'Tập đoàn Hòa Phát' }));
+  orderLog.append(line({ at: '2026-12-09T01:01:00.000Z', code: 'VNM' }));
+  stockNames.learnFrom({ code: 'VNM', name: 'Vinamilk' });
 
-  assert.deepEqual(parseOrderFilter({ code: '삼성' }), { stockName: '삼성' });
-  assert.deepEqual(parseOrderFilter({ code: 'sk하이닉스' }), { stockName: 'sk하이닉스' }, 'not a code, so a name');
-  assert.deepEqual(parseOrderFilter({ code: '005930' }), { code: '005930' }, 'six characters of a code stay a code');
-  assert.deepEqual(parseOrderFilter({ code: 'x'.repeat(41) }), {}, 'too long to be either');
+  assert.deepEqual(parseOrderFilter({ code: 'hòa phát' }), { stockName: 'hòa phát' });
+  assert.deepEqual(parseOrderFilter({ code: 'HPG' }), { code: 'HPG' }, 'mã có trong danh mục niêm yết đọc là mã');
+  assert.deepEqual(parseOrderFilter({ code: 'hpg' }), { code: 'HPG' }, 'không phân biệt hoa thường');
+  assert.deepEqual(parseOrderFilter({ code: 'x'.repeat(41) }), {}, 'quá dài');
 
-  const samsung = await (await adminGet(`/admin?code=${encodeURIComponent('삼성')}`)).text();
-  assert.equal(rowsOf(samsung).length, 2);
-  assert.match(samsung, /name="code" value="삼성"/, 'the box keeps what was typed');
-  assert.match(samsung, /조건에 맞는 주문 2건/);
+  const hp = await (await adminGet(`/admin?code=${encodeURIComponent('hòa phát')}`)).text();
+  assert.equal(rowsOf(hp).length, 1);
+  assert.ok(rowsOf(hp)[0].includes('HPG'));
 
-  const hynix = await (await adminGet(`/admin?code=${encodeURIComponent('sk하이닉스')}`)).text();
-  assert.equal(rowsOf(hynix).length, 1, 'a name the server learned later, without regard to case');
-  assert.ok(rowsOf(hynix)[0].includes('000660'));
-
-  const byCode = await (await adminGet('/admin?code=005930')).text();
-  assert.equal(rowsOf(byCode).length, 1, 'a code still matches the code only');
+  const vnm = await (await adminGet(`/admin?code=${encodeURIComponent('vina')}`)).text();
+  assert.equal(rowsOf(vnm).length, 1, 'tên server học sau, không phân biệt hoa thường');
+  assert.ok(rowsOf(vnm)[0].includes('VNM'));
 });

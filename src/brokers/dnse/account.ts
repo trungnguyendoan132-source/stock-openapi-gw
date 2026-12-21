@@ -1,0 +1,329 @@
+/**
+ * Tài khoản DNSE: số dư tiền, vị thế cổ phiếu, sổ lệnh, sức mua/bán — đối chiếu OpenAPI spec (2026-09-15).
+ * - Giá trong miền giao dịch (lệnh, vị thế, sức mua) tính theo ĐỒNG nguyên — khác miền market data (nghìn đồng).
+ * - balances: { stock: { totalCash, availableCash, totalDebt, withdrawableCash, secureAmount, ... } }.
+ * - positions: { positions: [{ symbol, accumulateQuantity, tradeQuantity, costPrice, marketPrice, ... }] }.
+ *   costPrice/marketPrice phía tài khoản theo đồng (cùng miền với giá đặt lệnh).
+ * - orders: { orders: [{ id, side: NB/NS, quantity, fillQuantity, leaveQuantity, price, averagePrice, orderStatus }] }.
+ * - marketType cố định STOCK: relay này chỉ làm cổ phiếu cơ sở Việt Nam (không phái sinh, không trái phiếu).
+ */
+
+import type { AvailableQuery } from '../../input.ts';
+import type {
+  AvailableResult, BalanceResult, FillRow, FillsOnResult, Holding, OrderListResult, OrderRow, OrderStatusResult, OrderStatusWord,
+} from '../results.ts';
+import type { DnseClient } from './client.ts';
+import { DnseError, unreadable } from './errors.ts';
+import type { DnseCreds } from './index.ts';
+import { asRow, num, numOf, str, type MarketCtx } from './market.ts';
+import { searchListing } from './listing.ts';
+
+const MARKET = 'STOCK';
+
+type Ctx = MarketCtx;
+
+async function accountNo(ctx: Ctx): Promise<string> {
+  return ctx.client.accountNo(ctx.user.id, ctx.creds);
+}
+
+// ── Đọc trường dung thức ─────────────────────────────
+
+const rows = (r: unknown, ...keys: string[]): Record<string, unknown>[] => {
+  const root = asRow(r);
+  let arr: unknown = Array.isArray(r) ? r : null;
+  if (arr === null) {
+    for (const k of keys) {
+      if (Array.isArray(root[k])) { arr = root[k]; break; }
+    }
+    arr ??= root.items ?? root.data ?? null;
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr.filter((x) => x && typeof x === 'object') as Record<string, unknown>[];
+};
+
+/** side của DNSE: NB = mua, NS = bán */
+export const sideOf = (v: unknown): string | null => {
+  const s = str(v)?.toUpperCase();
+  if (s === 'NB' || s === 'BUY') return 'buy';
+  if (s === 'NS' || s === 'SELL') return 'sell';
+  return null;
+};
+
+/**
+ * Trạng thái lệnh DNSE -> từ trạng thái chung của relay.
+ * Spec: Pending/PendingNew (chờ gửi), New (chờ khớp), PartiallyFilled, Filled, Rejected,
+ * Expired (hết hạn trong phiên), DoneForDay (giải tỏa cuối phiên), Canceled.
+ */
+export function statusWord(v: unknown): OrderStatusWord {
+  const s = (str(v) ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (s === 'filled') return 'filled';
+  if (s === 'partiallyfilled' || s === 'partial') return 'partial';
+  if (s === 'canceled' || s === 'cancelled') return 'canceled';
+  if (s === 'rejected' || s === 'expired' || s === 'doneforday') return 'rejected';
+  if (s === 'pending' || s === 'pendingnew' || s === 'new' || s === 'pendingamend' || s === 'pendingcancel') return 'open';
+  return 'unknown';
+}
+
+const done = (w: OrderStatusWord) => w === 'filled' || w === 'canceled' || w === 'rejected';
+
+/** Khối balances theo spec: bọc trong key "stock" (cơ sở) */
+const stockBalance = (r: unknown): Record<string, unknown> => {
+  const root = asRow(r);
+  const nested = asRow(root.stock);
+  return Object.keys(nested).length > 0 ? nested : root;
+};
+
+// ── Tiền (balances) ──────────────────────────────────
+
+/** GET /api/cash: số dư tiền của tiểu khoản giao dịch */
+export async function cash(ctx: Ctx) {
+  const acc = await accountNo(ctx);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/accounts/${acc}/balances` });
+  const row = stockBalance(r);
+  return {
+    accountNo: acc,
+    /** Tổng tiền (mặt + lãi + bán chờ về + cổ tức chờ - mua trong ngày) */
+    cash: numOf(row, 'totalCash', 'cash', 'cashBalance'),
+    available: numOf(row, 'availableCash', 'cashAvailable', 'available'),
+    receivable: numOf(row, 'receivableCash', 'receivable', 'pendingCash'),
+    blocked: numOf(row, 'orderSecured', 'blockedCash', 'frozenCash'),
+    debt: numOf(row, 'totalDebt', 'debt'),
+    withdrawable: numOf(row, 'withdrawableCash', 'withdrawable'),
+    stockValue: numOf(row, 'stockValue', 'securitiesValue'),
+  };
+}
+
+// ── Vị thế → balance ─────────────────────────────────
+
+/**
+ * Vị thế cổ phiếu theo spec: accumulateQuantity = tổng nắm giữ, tradeQuantity = bán được (đã về),
+ * openQuantity = đang treo bán, costPrice/marketPrice/breakEvenPrice theo đồng.
+ */
+function holdingOf(row: Record<string, unknown>): Holding | null {
+  const code = str(row.symbol) ?? str(row.code);
+  if (!code) return null;
+  const qty = numOf(row, 'accumulateQuantity', 'quantity', 'qty');
+  const cost = numOf(row, 'costPrice', 'averagePrice', 'avgPrice');
+  const market = numOf(row, 'marketPrice', 'lastPrice', 'currentPrice');
+  const evalAmount = market !== null && qty !== null ? market * qty : null;
+  const profit = evalAmount !== null && cost !== null && qty !== null ? evalAmount - cost * qty : null;
+  return {
+    code,
+    name: searchListing(code)?.name ?? code,
+    qty,
+    sellableQty: numOf(row, 'tradeQuantity', 'sellableQuantity', 'availableQuantity'),
+    avgPrice: cost,
+    price: market,
+    evalAmount,
+    profit,
+    profitRate: profit !== null && cost !== null && qty !== null && cost * qty !== 0 ? Math.round((profit / (cost * qty)) * 10000) / 100 : null,
+  };
+}
+
+/** GET /api/balance: tổng hợp vị thế + tiền */
+export async function balance(ctx: Ctx): Promise<BalanceResult> {
+  const acc = await accountNo(ctx);
+  const [positions, cashRow] = await Promise.all([
+    ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/accounts/${acc}/positions`, query: { marketType: MARKET } }),
+    ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/accounts/${acc}/balances` }),
+  ]);
+  const holdings = rows(positions, 'positions').map(holdingOf).filter((h): h is Holding => h !== null);
+  const purchase = holdings.reduce((s, h) => s + (h.avgPrice !== null && h.qty !== null ? h.avgPrice * h.qty : 0), 0);
+  const evaluation = holdings.reduce((s, h) => s + (h.evalAmount ?? 0), 0);
+  const profit = holdings.reduce((s, h) => s + (h.profit ?? 0), 0);
+  const bal = stockBalance(cashRow);
+  const totalCash = numOf(bal, 'totalCash');
+  return {
+    totals: {
+      purchase: purchase || null,
+      evaluation: evaluation || null,
+      profit: profit || null,
+      profitRate: purchase ? Math.round((profit / purchase) * 10000) / 100 : null,
+      estimatedAssets: totalCash !== null ? totalCash + evaluation : null,
+    },
+    holdings,
+    truncated: false,
+  };
+}
+
+// ── Sức mua/bán (ppse) ───────────────────────────────
+
+/** GET /api/orders/available: sức mua/bán theo mã. Spec ppse: { qmaxBuy, qmaxSell, price, pp0Buy } */
+export async function available(ctx: Ctx, q: AvailableQuery, pickLoanPackage: (ctx: Ctx, symbol: string) => Promise<number | null>): Promise<AvailableResult> {
+  const acc = await accountNo(ctx);
+  const loanPackageId = await pickLoanPackage(ctx, q.code);
+  const query: Record<string, string> = { marketType: MARKET, symbol: q.code, price: String(q.price) };
+  if (loanPackageId !== null) query.loanPackageId = String(loanPackageId);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/accounts/${acc}/ppse`, query });
+  const row = asRow(r);
+  const bal = stockBalance(await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/accounts/${acc}/balances` }));
+  return {
+    ...q,
+    orderableCash: numOf(row, 'pp0Buy', 'ppBuy', 'purchasingPower'),
+    deposit: numOf(bal, 'availableCash', 'totalCash'),
+    d2Deposit: null, // TTCK Việt Nam T+2: tiền bán về sau 2 phiên — DNSE không tách sẵn ở đây
+    orderableQty: q.side === 'buy' ? numOf(row, 'qmaxBuy', 'qMaxBuy') : numOf(row, 'qmaxSell', 'qMaxSell'),
+    withdrawable: numOf(bal, 'withdrawableCash', 'withdrawable'),
+  };
+}
+
+// ── Gói vay ──────────────────────────────────────────
+
+export interface LoanPackage {
+  id: number;
+  name: string;
+  initialRate: number | null;
+  type: string | null;
+}
+
+/** Danh sách gói vay của mã: { loanPackages: [...] }. Gói "tiền mặt" (không margin) thường initialRate = 1 */
+export async function loanPackages(ctx: Ctx, accountNo: string, symbol: string): Promise<LoanPackage[]> {
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET', path: `/accounts/${accountNo}/loan-packages`, query: { marketType: MARKET, symbol },
+  });
+  const arr = asRow(r).loanPackages ?? (Array.isArray(r) ? r : null);
+  if (!Array.isArray(arr)) throw unreadable(200);
+  return arr.map((x) => {
+    const row = asRow(x);
+    return { id: num(row.id) ?? -1, name: str(row.name) ?? '', initialRate: numOf(row, 'initialRate'), type: str(row.type) };
+  }).filter((p) => p.id >= 0);
+}
+
+/**
+ * Chọn gói vay để đặt lệnh: ưu tiên gói tiền mặt (tên chứa "tiền mặt" hoặc initialRate = 1).
+ * Không có gói nào thì null (lệnh sẽ báo lỗi từ DNSE với thông điệp rõ).
+ */
+export function pickCashPackage(packages: LoanPackage[]): number | null {
+  if (packages.length === 0) return null;
+  const cash = packages.find((p) => /tiền mặt|tien mat|cash/i.test(p.name)) ?? packages.find((p) => p.initialRate === 1) ?? packages[0];
+  return cash.id;
+}
+
+// ── Sổ lệnh ──────────────────────────────────────────
+
+/** Dòng lệnh theo spec: id (số), side NB/NS, quantity, fillQuantity, leaveQuantity, price, averagePrice */
+function orderRowOf(row: Record<string, unknown>): OrderRow | null {
+  const orderNo = str(row.id) ?? (num(row.id) !== null ? String(num(row.id)) : null);
+  const code = str(row.symbol);
+  if (!orderNo || !code) return null;
+  const orderQty = numOf(row, 'quantity', 'qty', 'orderQty');
+  const filledQty = numOf(row, 'fillQuantity', 'filledQuantity', 'filledQty', 'matchedQuantity');
+  return {
+    orderNo,
+    code,
+    name: searchListing(code)?.name ?? null,
+    side: sideOf(row.side),
+    status: str(row.orderStatus) ?? str(row.status),
+    orderQty,
+    orderPrice: numOf(row, 'price', 'orderPrice'),
+    filledQty,
+    filledPrice: numOf(row, 'averagePrice', 'avgPrice', 'filledPrice') || null,
+    remainingQty: numOf(row, 'leaveQuantity', 'remainingQty') ?? (orderQty !== null && filledQty !== null ? orderQty - filledQty : null),
+    time: str(row.createdDate)?.slice(11, 19).replace(/:/g, '') ?? null,
+    originalOrderNo: null,
+  };
+}
+
+async function ordersToday(ctx: Ctx): Promise<OrderRow[]> {
+  const acc = await accountNo(ctx);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET', path: `/accounts/${acc}/orders`, query: { marketType: MARKET, orderCategory: 'NORMAL', pageIndex: '0', pageSize: '100' },
+  });
+  return rows(r, 'orders').map(orderRowOf).filter((o): o is OrderRow => o !== null);
+}
+
+/** GET /api/orders/open: lệnh chưa khớp hết trong ngày */
+export async function openOrders(ctx: Ctx): Promise<OrderListResult> {
+  const all = await ordersToday(ctx);
+  return { orders: all.filter((o) => !done(statusWord(o.status))), truncated: false };
+}
+
+/** GET /api/orders/filled: lệnh đã khớp (một phần hoặc hết) trong ngày */
+export async function filledOrders(ctx: Ctx): Promise<OrderListResult> {
+  const all = await ordersToday(ctx);
+  return { orders: all.filter((o) => statusWord(o.status) === 'filled' || statusWord(o.status) === 'partial'), truncated: false };
+}
+
+/** GET /api/orders/filled?date=: khớp theo ngày quá khứ qua orders/history */
+export async function fillsOn(ctx: Ctx, date: string): Promise<FillsOnResult> {
+  const acc = await accountNo(ctx);
+  const iso = `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}`;
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET', path: `/accounts/${acc}/orders/history`, query: { marketType: MARKET, from: iso, to: iso, pageIndex: '0', pageSize: '100' },
+  });
+  const fills: FillRow[] = rows(r, 'data', 'orders').map((row) => {
+    const base = orderRowOf(row);
+    if (!base) return null;
+    return {
+      orderNo: base.orderNo,
+      fillNo: null,
+      code: base.code,
+      name: base.name,
+      side: base.side,
+      orderType: str(row.orderType),
+      orderQty: base.orderQty,
+      orderPrice: base.orderPrice,
+      filledQty: base.filledQty,
+      filledPrice: base.filledPrice,
+      time: base.time,
+      originalOrderNo: null,
+      exchange: searchListing(base.code)?.exchange ?? null,
+    } as FillRow;
+  }).filter((f): f is FillRow => f !== null && (f.filledQty ?? 0) > 0);
+  const amount = fills.reduce((s, f) => s + ((f.filledQty ?? 0) * (f.filledPrice ?? 0)), 0);
+  const buyAmount = fills.filter((f) => f.side === 'buy').reduce((s, f) => s + ((f.filledQty ?? 0) * (f.filledPrice ?? 0)), 0);
+  return { date, totals: { buyAmount: buyAmount || null, sellAmount: (amount - buyAmount) || null, amount: amount || null }, orders: fills, truncated: false };
+}
+
+/**
+ * GET /api/orders/history: lịch sử lệnh theo khoảng ngày (mọi trạng thái).
+ * q: from/to yyyyMMdd (public API). DNSE nhận ISO yyyy-mm-dd.
+ */
+export async function orderHistory(ctx: Ctx, q: { from?: string; to?: string }, today: string) {
+  const acc = await accountNo(ctx);
+  const iso = (yyyymmdd: string) => `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+  // Mặc định 30 ngày gần nhất
+  const to = q.to ?? today;
+  const from = q.from ?? (() => {
+    const d = new Date(Date.now() + 7 * 3600_000 - 30 * 86400_000);
+    return d.toISOString().slice(0, 10).replace(/-/g, '');
+  })();
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET', path: `/accounts/${acc}/orders/history`,
+    query: { marketType: MARKET, from: iso(from), to: iso(to), pageIndex: '0', pageSize: '200' },
+  });
+  const orders = rows(r, 'data', 'orders').map(orderRowOf).filter((o): o is OrderRow => o !== null);
+  return { from, to, orders, truncated: orders.length >= 200 };
+}
+
+// ── Chi tiết một lệnh ────────────────────────────────
+
+/** GET /api/orders/{orderNo}?code=: trạng thái một lệnh theo id DNSE trả về khi đặt */
+export async function orderStatus(ctx: Ctx, orderNo: string, _code: string): Promise<OrderStatusResult> {
+  const acc = await accountNo(ctx);
+  let r: unknown;
+  try {
+    r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+      method: 'GET', path: `/accounts/${acc}/orders/${orderNo}`, query: { marketType: MARKET, orderCategory: 'NORMAL' },
+    });
+  } catch (e) {
+    // Chỉ đổi thành notFound khi DNSE trả lời từ chối (4xx) — lỗi mạng/5xx phải ném ra ngoài như cũ
+    if (e instanceof DnseError && e.answered && e.refused) {
+      return { orderNo, code: _code, status: 'notFound', orderQty: null, filledQty: null, remainingQty: null, filledPrice: null };
+    }
+    throw e;
+  }
+  const row = asRow(r);
+  const orderQty = numOf(row, 'quantity', 'qty', 'orderQty');
+  const filledQty = numOf(row, 'fillQuantity', 'filledQuantity', 'filledQty', 'matchedQuantity');
+  return {
+    orderNo,
+    code: str(row.symbol) ?? _code,
+    status: statusWord(row.orderStatus ?? row.status),
+    brokerStatus: str(row.orderStatus) ?? str(row.status),
+    orderQty,
+    filledQty,
+    remainingQty: numOf(row, 'leaveQuantity') ?? (orderQty !== null && filledQty !== null ? orderQty - filledQty : null),
+    filledPrice: numOf(row, 'averagePrice', 'avgPrice', 'filledPrice') || null,
+  };
+}

@@ -4,16 +4,19 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, type ApplicationInput, type LinkKind, type User } from '../src/store.ts';
-import { KiwoomClient } from '../src/brokers/kiwoom/client.ts';
 import { OrderLog } from '../src/audit.ts';
 import { createApp, type Deps } from '../src/app.ts';
 import { Mailer, type MailMessage, type SendFn } from '../src/mailer.ts';
 import type { HasMailDomain } from '../src/public-guard.ts';
 import { applyBlockers, applyOpen } from '../src/apply.ts';
 import { purgeAndNotify } from '../src/link-mail.ts';
-import { AGE_TEXT, NOTICE_ITEMS, NOTICE_VERSION, PRIVACY_ITEMS } from '../src/notice.ts';
+import { AGE_TEXT, PRIVACY_ITEMS } from '../src/notice.ts';
+import { DNSE_NOTICE } from '../src/brokers/dnse/notice.ts';
 import { esc } from '../src/pages.ts';
-import { ENDPOINTS, FakeKiwoom, kiwoomOnly } from './helpers.ts';
+import { combinedKey, dnseOnly, FAKE_API_KEY, FakeDnse, fakeDnseDeps, seedOrderPipeline } from './helpers.ts';
+
+const NOTICE_ITEMS = DNSE_NOTICE.items;
+const NOTICE_VERSION = DNSE_NOTICE.version;
 
 const ORIGIN = 'https://gw.test';
 const CONTACT = 'help@example.com';
@@ -24,7 +27,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const TURNSTILE = 'https://challenges.cloudflare.com';
-const IGNORE = '신청하지 않았다면 이 메일을 무시하세요.';
+const IGNORE = 'Nếu bạn không đăng ký, hãy bỏ qua email này.';
 
 type Form = Record<string, string | string[]>;
 
@@ -47,11 +50,11 @@ function setup(o: Opts = {}) {
   };
   const mailer = new Mailer({ file: join(dir, 'mail.json'), send, now, budget: BUDGET });
   const turnstile: { token: string; ip: string }[] = [];
-  const fake = new FakeKiwoom();
+  const fake = new FakeDnse();
   const orderLog = new OrderLog(join(dir, 'orders.jsonl'));
   const deps: Deps = {
     store,
-    brokers: kiwoomOnly({ client: new KiwoomClient(ENDPOINTS, fake.fetch), now }),
+    brokers: dnseOnly(fakeDnseDeps(fake, now)),
     orderLog,
     admin: { verify: async () => null },
     site: { publicOrigin: ORIGIN, serverIp: '203.0.113.10' },
@@ -92,10 +95,10 @@ function setup(o: Opts = {}) {
 function applyForm(email: string, over: Record<string, string | string[] | undefined> = {}): Form {
   const form: Record<string, string | string[] | undefined> = {
     email,
-    name: '홍길동',
-    mode: 'mock',
+    name: 'Nguyễn Văn A',
+    mode: 'real',
     perm: ['info', 'balance'],
-    reason: '내 계좌를 Muse 로 보려고',
+    reason: 'xem tài khoản qua Muse',
     privacy: 'on',
     age: 'on',
     'cf-turnstile-response': 'pass',
@@ -109,8 +112,8 @@ function applyForm(email: string, over: Record<string, string | string[] | undef
 
 const recoverForm = (email: string, purpose = 'reissue'): Form => ({ email, purpose, 'cf-turnstile-response': 'pass' });
 
-function input(email: string, name = '신청자'): ApplicationInput {
-  return { email, name, mode: 'mock', permissions: ['info'], reason: '테스트', consent: { version: NOTICE_VERSION, at: new Date(T0).toISOString() } };
+function input(email: string, name = 'Người đăng ký'): ApplicationInput {
+  return { email, name, mode: 'real', permissions: ['info'], reason: 'thử nghiệm', consent: { version: NOTICE_VERSION, at: new Date(T0).toISOString() } };
 }
 
 function pending(store: Store, email: string) {
@@ -122,7 +125,7 @@ function pending(store: Store, email: string) {
 /** 메일이 있는 사용자를 그 상태로 만든다. active·suspended 는 접속 토큰도 돌려준다 */
 function userWith(store: Store, email: string, status: User['status']): { user: User; token: string | null } {
   const a = pending(store, email);
-  const u = store.approveApplication(a.id, 'mock', ['info', 'balance']);
+  const u = store.approveApplication(a.id, 'real', ['info', 'balance']);
   const token = status === 'approved' ? null : store.issueToken(u.id);
   if (status === 'suspended') store.updateUser(u.id, { status: 'suspended' });
   return { user: store.getUser(u.id)!, token };
@@ -148,7 +151,7 @@ test('closed unless mailer, turnstile, contact and the switch are all set', asyn
     const s = setup({ [missing]: false });
     assert.equal(applyOpen(s.deps), false, missing);
     const html = await (await s.app.request('/apply')).text();
-    assert.match(html, /지금은 신청을 받지 않습니다/, missing);
+    assert.match(html, /Hiện không nhận đăng ký/, missing);
     assert.ok(!html.includes('name="email"'), missing);
     const r = await s.post('/apply', applyForm('a@example.com'));
     assert.equal(r.status, 503, missing);
@@ -182,8 +185,8 @@ test('the apply form has every notice item, privacy, age and the name help', asy
   assert.ok(html.includes('href="/privacy" target="_blank" rel="noopener"'), 'the privacy page opens in a new tab and keeps the form');
   assert.ok(html.includes('name="age"'));
   assert.ok(html.includes(esc(AGE_TEXT)));
-  assert.ok(html.includes('이름 (실명 권장)'));
-  assert.ok(html.includes('운영자가 신청을 확인하고 주문 기록에서 누구인지 알아보는 데 씁니다. 실명을 권장합니다.'));
+  assert.ok(html.includes('Họ tên (nên dùng tên thật)'));
+  assert.ok(html.includes('Operator dùng để xác minh đơn và nhận ra bạn trong nhật ký lệnh. Nên dùng tên thật.'));
   assert.ok(html.includes('data-sitekey="site-key-test"'));
 });
 
@@ -207,10 +210,10 @@ test('bad fields → 400 and no mail', async () => {
   const bad: Record<string, string | undefined>[] = [
     { email: 'not-an-email' },
     { name: '' },
-    { name: '가'.repeat(31) },
+    { name: 'a'.repeat(31) },
     { name: '\u202E\u0007' },
     { reason: '' },
-    { reason: '가'.repeat(201) },
+    { reason: 'a'.repeat(201) },
     { mode: 'paper' },
     { perm: undefined },
   ];
@@ -276,7 +279,7 @@ test('repeat applications send at most one mail', async () => {
   const responses: Response[] = [];
   for (let i = 0; i < 5; i++) {
     s.clock.t += 10_000;
-    responses.push(await s.post('/apply', applyForm('Same@Example.com', { name: `이름${i}` })));
+    responses.push(await s.post('/apply', applyForm('Same@Example.com', { name: `Tên${i}` })));
   }
   for (const r of responses) assertSent(r);
   assert.equal(s.sent.length, 1);
@@ -287,14 +290,14 @@ test('a throttled resend leaves the delivered link working', async () => {
   const s = setup();
   for (let i = 0; i < 5; i++) {
     s.clock.t += 10_000;
-    assertSent(await s.post('/apply', applyForm('same@example.com', { name: `이름${i}` })));
+    assertSent(await s.post('/apply', applyForm('same@example.com', { name: `Tên${i}` })));
   }
   assert.equal(s.sent.length, 1);
   const token = tokenIn(s.sent[0]);
   assert.ok(token);
   const found = s.store.peekLink(token);
   assert.equal(found?.kind, 'confirm');
-  assert.equal(found?.application?.name, '이름0', 'throttled POSTs did not replace the application');
+  assert.equal(found?.application?.name, 'Tên0', 'throttled POSTs did not replace the application');
   assert.equal(s.store.listApplications().length, 1);
   assert.ok(s.store.useLink(token, 'confirm'), 'the link in the one mail still confirms');
 });
@@ -302,7 +305,7 @@ test('a throttled resend leaves the delivered link working', async () => {
 test('five applications for one address at once send one mail, and its link confirms', async () => {
   const s = setup();
   const responses = await Promise.all(
-    Array.from({ length: 5 }, (_, i) => s.post('/apply', applyForm('same@example.com', { name: `이름${i}` }))),
+    Array.from({ length: 5 }, (_, i) => s.post('/apply', applyForm('same@example.com', { name: `Tên${i}` }))),
   );
   for (const r of responses) assertSent(r);
   assert.equal(s.sent.length, 1);
@@ -322,13 +325,13 @@ test('a failed send changes nothing', async () => {
   assert.equal(s.store.listApplications().length, 0, 'no application saved');
 
   s.mail.fail = false;
-  assertSent(await s.post('/apply', applyForm('a@example.com', { name: '처음' })));
+  assertSent(await s.post('/apply', applyForm('a@example.com', { name: 'Đầu tiên' })));
   const first = tokenIn(s.sent[0]);
   assert.ok(first);
   s.clock.t += 11 * MIN;
   s.mail.fail = true;
-  assertSent(await s.post('/apply', applyForm('a@example.com', { name: '두번째' })));
-  assert.equal(s.store.findApplicationByEmail('a@example.com')?.name, '처음', 'application not replaced');
+  assertSent(await s.post('/apply', applyForm('a@example.com', { name: 'Thứ hai' })));
+  assert.equal(s.store.findApplicationByEmail('a@example.com')?.name, 'Đầu tiên', 'application not replaced');
   assert.equal(s.store.peekLink(first)?.kind, 'confirm', 'earlier link still works');
 });
 
@@ -337,9 +340,9 @@ test('a failed send changes nothing', async () => {
 test('pending applicant can cancel from the status mail', async () => {
   const s = setup();
   const a = pending(s.store, 'p@example.com');
-  assertSent(await s.post('/apply', applyForm('p@example.com', { name: '다른 이름' })));
+  assertSent(await s.post('/apply', applyForm('p@example.com', { name: 'Tên khác' })));
   assert.equal(s.sent.length, 1);
-  assert.match(s.sent[0].text, /이미 접수되어 확인 중입니다/);
+  assert.match(s.sent[0].text, /đã được tiếp nhận và đang chờ xử lý/);
   const token = tokenIn(s.sent[0]);
   assert.ok(token);
   const found = s.store.peekLink(token);
@@ -347,21 +350,21 @@ test('pending applicant can cancel from the status mail', async () => {
   assert.equal(found?.application?.id, a.id);
   const now = s.store.findApplicationByEmail('p@example.com');
   assert.equal(now?.state, 'pending');
-  assert.equal(now?.name, '신청자', 'the pending application is left as it was');
+  assert.equal(now?.name, 'Người đăng ký', 'the pending application is left as it was');
 
   const r = await s.post(`/l/${token}`);
   assert.equal(r.status, 200);
-  assert.match(await r.text(), /신청을 취소했습니다/);
+  assert.match(await r.text(), /Đã hủy đăng ký/);
   assert.equal(s.store.findApplicationByEmail('p@example.com'), undefined, 'cancelled');
 });
 
 test('each state sends the mail from the table', async () => {
   const cases: { state: 'unconfirmed' | 'pending' | User['status']; subject: string; link: LinkKind | null; ttl?: number }[] = [
-    { state: 'unconfirmed', subject: '[키움 중계 서버] 신청 확인', link: 'confirm', ttl: DAY },
-    { state: 'pending', subject: '[키움 중계 서버] 신청 확인 중', link: 'cancel', ttl: DAY },
-    { state: 'approved', subject: '[키움 중계 서버] 초대 링크', link: 'invite', ttl: 7 * DAY },
-    { state: 'active', subject: '[키움 중계 서버] 통합 키 다시 받기', link: 'reissue', ttl: DAY },
-    { state: 'suspended', subject: '[키움 중계 서버] 계정 안내', link: null },
+    { state: 'unconfirmed', subject: '[Trung gian chứng khoán VN] Xác nhận đăng ký', link: 'confirm', ttl: DAY },
+    { state: 'pending', subject: '[Trung gian chứng khoán VN] Đăng ký đang được xem xét', link: 'cancel', ttl: DAY },
+    { state: 'approved', subject: '[Trung gian chứng khoán VN] Link mời', link: 'invite', ttl: 7 * DAY },
+    { state: 'active', subject: '[Trung gian chứng khoán VN] Nhận lại combined key', link: 'reissue', ttl: DAY },
+    { state: 'suspended', subject: '[Trung gian chứng khoán VN] Thông báo tài khoản', link: null },
   ];
   for (const c of cases) {
     const s = setup();
@@ -378,13 +381,13 @@ test('each state sends the mail from the table', async () => {
       if (c.link) older = s.store.createLink(c.link, { userId: user.id }, DAY);
     }
 
-    assertSent(await s.post('/apply', applyForm(email, { name: '새 이름' })));
+    assertSent(await s.post('/apply', applyForm(email, { name: 'Tên mới' })));
     assert.equal(s.sent.length, 1, c.state);
     const m = s.sent[0];
     assert.equal(m.to, email);
     assert.equal(m.subject, c.subject, c.state);
     assert.ok(m.text.includes(IGNORE), c.state);
-    assert.ok(!m.text.includes('새 이름') && !m.html.includes('새 이름'), `${c.state}: no applicant text in the mail`);
+    assert.ok(!m.text.includes('Tên mới') && !m.html.includes('Tên mới'), `${c.state}: no applicant text in the mail`);
     if (c.link === null) {
       assert.equal(tokenIn(m), null, c.state);
       assert.ok(m.text.includes(CONTACT), `${c.state}: names the operator contact`);
@@ -393,7 +396,7 @@ test('each state sends the mail from the table', async () => {
     const token = tokenIn(m);
     assert.ok(token, c.state);
     assert.ok(m.html.includes(`${ORIGIN}/l/${token}`), c.state);
-    assert.ok(m.text.includes(c.ttl === DAY ? '24시간' : '7일'), `${c.state}: says how long the link lasts`);
+    assert.ok(m.text.includes(c.ttl === DAY ? '24 giờ' : '7 ngày'), `${c.state}: says how long the link lasts`);
     const found = s.store.peekLink(token);
     assert.equal(found?.kind, c.link, c.state);
     assert.equal(found?.user?.id ?? found?.application?.id, subjectId, c.state);
@@ -401,7 +404,7 @@ test('each state sends the mail from the table', async () => {
     if (c.state === 'unconfirmed') {
       const a = s.store.findApplicationByEmail(email);
       assert.equal(a?.id, subjectId, 'same application id');
-      assert.equal(a?.name, '새 이름', 'unconfirmed application takes the new content');
+      assert.equal(a?.name, 'Tên mới', 'unconfirmed application takes the new content');
     }
     s.clock.t += c.ttl! - MIN;
     assert.ok(s.store.peekLink(token), `${c.state}: still valid just before ${c.ttl! / DAY} day(s)`);
@@ -418,8 +421,8 @@ test('a new address gets a confirm link and an unconfirmed application with the 
   assert.equal(a.state, 'unconfirmed');
   assert.equal(a.mode, 'real');
   assert.deepEqual(a.permissions, ['info', 'buy']);
-  assert.deepEqual(a.consent, { version: NOTICE_VERSION, at: new Date(T0).toISOString(), broker: 'kiwoom' });
-  assert.equal(s.sent[0].subject, '[키움 중계 서버] 신청 확인');
+  assert.deepEqual(a.consent, { version: NOTICE_VERSION, at: new Date(T0).toISOString(), broker: 'dnse' });
+  assert.equal(s.sent[0].subject, '[Trung gian chứng khoán VN] Xác nhận đăng ký');
   assert.equal(s.store.peekLink(tokenIn(s.sent[0])!)?.application?.id, a.id);
 });
 
@@ -438,14 +441,14 @@ test('recover mails a reissue or a stop link to an active user', async () => {
   const { user } = userWith(s.store, 'u@example.com', 'active');
   assertSent(await s.post('/recover', recoverForm('U@example.com')));
   assert.equal(s.sent.length, 1);
-  assert.equal(s.sent[0].subject, '[키움 중계 서버] 통합 키 다시 받기');
+  assert.equal(s.sent[0].subject, '[Trung gian chứng khoán VN] Nhận lại combined key');
   assert.equal(s.store.peekLink(tokenIn(s.sent[0])!)?.kind, 'reissue');
   assert.equal(s.store.peekLink(tokenIn(s.sent[0])!)?.user?.id, user.id);
 
   s.clock.t += 11 * MIN;
   assertSent(await s.post('/recover', recoverForm('u@example.com', 'stop')));
   assert.equal(s.sent.length, 2);
-  assert.equal(s.sent[1].subject, '[키움 중계 서버] 사용 중단 요청');
+  assert.equal(s.sent[1].subject, '[Trung gian chứng khoán VN] Yêu cầu ngừng sử dụng');
   assert.equal(s.store.peekLink(tokenIn(s.sent[1])!)?.kind, 'stop');
   assert.equal(s.mailer.stats().sent.recover, 2, 'both use the recover budget');
   assert.equal(s.mailer.stats().sent.confirm, 0);
@@ -469,7 +472,7 @@ test('recover follows the table for every other state', async () => {
       assert.equal(s.sent.length, 1, `${c.state}/${purpose}`);
       const token = tokenIn(s.sent[0]);
       assert.equal(token === null ? null : s.store.peekLink(token)?.kind, c.link, `${c.state}/${purpose}`);
-      if (c.state === 'unconfirmed') assert.equal(s.store.findApplicationByEmail(email)?.name, '신청자', 'recover does not touch the application');
+      if (c.state === 'unconfirmed') assert.equal(s.store.findApplicationByEmail(email)?.name, 'Người đăng ký', 'recover does not touch the application');
     }
   }
 });
@@ -486,7 +489,7 @@ test('recover restarts the 24 hours of an unconfirmed application', async () => 
   s.store.purgeExpired(); // 서버는 매시간 정리한다
   const a = s.store.findApplicationByEmail('a@example.com');
   assert.equal(a?.state, 'unconfirmed', 'still there 23 hours after the second mail');
-  assert.equal(a?.name, '홍길동', 'same content');
+  assert.equal(a?.name, 'Nguyễn Văn A', 'same content');
   assert.equal((await s.post(`/l/${token}`)).status, 200, 'the mailed link confirms');
   assert.equal(s.store.findApplicationByEmail('a@example.com')?.state, 'pending');
 });
@@ -696,8 +699,8 @@ test('the sent page tells the person to open the link in the mail', async () => 
   const r = await s.app.request('/apply/sent');
   assert.equal(r.status, 200);
   const html = await r.text();
-  assert.match(html, /메일을 보냈습니다/);
-  assert.match(html, /메일의 링크를 여세요/);
+  assert.match(html, /Đã gửi email/);
+  assert.match(html, /Mở link trong email/);
 });
 
 test('privacy page lists the items and the operator contact', async () => {
@@ -713,9 +716,9 @@ test('privacy page lists the items and the operator contact', async () => {
   assert.ok(html.includes(CONTACT));
   assert.match(html, /Cloudflare/);
   // /recover 의 중단 요청 링크는 사용 중인 사용자에게만 간다. 나머지는 문의처로
-  const rights = PRIVACY_ITEMS.find((item) => item.title === '권리')!.text;
-  assert.match(rights, /사용 중인 사용자는[^.]*\/recover/);
-  assert.match(rights, /아직 키를 넣지 않은 경우와 그 밖의 요청은 아래 문의처로/);
+  const rights = PRIVACY_ITEMS.find((item) => item.title === 'Quyền của bạn')!.text;
+  assert.match(rights, /user đang dùng[^.]*\/recover/);
+  assert.match(rights, /chưa nhập key và các yêu cầu khác: liên hệ operator/);
   assert.ok(!rights.includes('겹쳐'), 'no stopped-for-overlap state any more');
 });
 
@@ -723,7 +726,8 @@ test('privacy page lists the items and the operator contact', async () => {
 
 test('a key pinned to someone else stops nobody and mails nobody', async () => {
   const s = setup();
-  const api = (token: string, key: string) => s.app.request('/api/stocks/005930', { headers: { authorization: `Bearer ${token}.${key}.SECRET-${key}` } });
+  seedOrderPipeline(s.fake);
+  const api = (token: string, key: string) => s.app.request('/api/stocks/HPG', { headers: { authorization: `Bearer ${combinedKey(token, key)}` } });
   const a = userWith(s.store, 'a@example.com', 'active');
   const b = userWith(s.store, 'b@example.com', 'active');
   assert.equal((await api(a.token!, 'KEY-A')).status, 200);
@@ -744,7 +748,7 @@ test('auto-rejected applications get a rejection mail', async () => {
   assert.equal(s.store.listApplications().length, 0);
   assert.equal(s.sent.length, 1, 'only the pending one was rejected; the unconfirmed one just expired');
   assert.equal(s.sent[0].to, 'old@example.com');
-  assert.equal(s.sent[0].subject, '[키움 중계 서버] 신청 결과');
+  assert.equal(s.sent[0].subject, '[Trung gian chứng khoán VN] Kết quả đăng ký');
   assert.equal(tokenIn(s.sent[0]), null);
   assert.equal(s.mailer.stats().sent.admin, 1);
 });

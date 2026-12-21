@@ -52,7 +52,7 @@ export interface KeyEntry<C> {
 /** 키를 다룰 때 사용자·에이전트에게 보여 주는 증권사의 문구 */
 export interface BrokerMessages { keyFormat: string; keyTaken: string; notPinnedKey: string; keyRefused: string; down: string; pinMismatch: string }
 
-/** 증권사가 낸 오류. 응답 본문은 증권사가 정한다 (키움: { error, kiwoomCode }) */
+/** Lỗi do broker trả. Body response do broker quyết (DNSE: { error, brokerCode? }) */
 export abstract class BrokerError extends Error {
   /** 증권사가 답을 했는가 (연결 실패·시간 초과면 false) */
   abstract readonly answered: boolean;

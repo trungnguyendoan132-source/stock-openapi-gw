@@ -1,0 +1,482 @@
+/**
+ * Dữ liệu thị trường DNSE cho cổ phiếu Việt Nam — đối chiếu OpenAPI spec chính thức (2026-09-15).
+ * - Giá cổ phiếu phía market-data (/price/*) tính theo NGHÌN đồng (27.5 = 27,500đ); giá trả ra
+ *   public API của relay chuẩn hóa thành ĐỒNG (nhân 1000). Giá trị chỉ số giữ nguyên (điểm).
+ * - Endpoint (spec): /price/{symbol}/secdef, /price/ohlc, /price/{symbol}/quotes/latest,
+ *   /price/{symbol}/trades/latest, /price/{symbol}/foreign-trading, /price/{indexName}/market-index.
+ * - Board: G1 = lô chẵn, G4 = lô lẻ. marketId: STO = HOSE, STX = HNX, UPX = UPCOM.
+ * - Parser dung thức biến thể key nhỏ, trường không có thì null theo đúng hợp đồng results.ts.
+ */
+
+import type { User } from '../../store.ts';
+import type { ChartQuery, Query } from '../../input.ts';
+import type {
+  IndexChartResult, IndexInfoResult, IntradayChartRow, DailyChartRow, OrderbookResult, SearchStocksResult,
+  StockChartResult, StockInfoResult, StockProfileResult,
+} from '../results.ts';
+import type { DnseClient } from './client.ts';
+import { DnseError, unreadable } from './errors.ts';
+import type { DnseCreds } from './index.ts';
+import { allListings, searchListing, type ListedRow } from './listing.ts';
+
+export interface MarketCtx {
+  client: DnseClient;
+  user: User;
+  creds: DnseCreds;
+}
+
+/** Bảng lô chẵn */
+const BOARD = 'G1';
+
+/** Đường dẫn DNSE theo OpenAPI spec chính thức */
+export const PATHS = {
+  secdef: (symbol: string) => `/price/${symbol}/secdef`,
+  ohlc: '/price/ohlc',
+  quotesLatest: (symbol: string) => `/price/${symbol}/quotes/latest`,
+  tradesLatest: (symbol: string) => `/price/${symbol}/trades/latest`,
+  foreignTrading: (symbol: string) => `/price/${symbol}/foreign-trading`,
+  marketIndex: (indexName: string) => `/price/${indexName}/market-index`,
+  tradingSession: '/market/trading-session',
+} as const;
+
+export const asRow = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/** Chuỗi dung thức: chuỗi khác rỗng thì giữ, còn lại null */
+export const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+
+/** Số học dung thức: chấp nhận number hoặc chuỗi số */
+export const num = (v: unknown): number | null => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
+  return null;
+};
+
+/** Lấy số từ nhiều biến thể key */
+export const numOf = (row: Record<string, unknown>, ...keys: string[]): number | null => {
+  for (const k of keys) {
+    const n = num(row[k]);
+    if (n !== null) return n;
+  }
+  return null;
+};
+
+/** Giá cổ phiếu: nghìn đồng -> đồng */
+export const vnd = (thousand: number | null): number | null => (thousand === null ? null : Math.round(thousand * 1000));
+const vndOf = (row: Record<string, unknown>, ...keys: string[]): number | null => vnd(numOf(row, ...keys));
+
+/** marketId DNSE -> tên sàn quen thuộc */
+export const EXCHANGE_OF_MARKET_ID: Record<string, string> = { STO: 'HOSE', STX: 'HNX', UPX: 'UPCOM' };
+
+// ── secdef: trần/sàn/tham chiếu + thông tin niêm yết ─────────
+
+export interface Secdef {
+  symbol: string;
+  /** Trần/sàn/tham chiếu, đồng */
+  ceiling: number | null;
+  floor: number | null;
+  reference: number | null;
+  marketId: string | null;
+  status: string | null;
+  listingDate: string | null;
+  raw: Record<string, unknown>;
+}
+
+export async function secdef(ctx: MarketCtx, symbol: string): Promise<Secdef> {
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: PATHS.secdef(symbol), query: { boardId: BOARD } });
+  // Spec: response là mảng theo board; lấy phần tử G1 hoặc phần tử đầu
+  const rows = Array.isArray(r) ? r : [r];
+  const row = asRow(rows.find((x) => asRow(x).boardId === BOARD) ?? rows[0]);
+  if (Object.keys(row).length === 0) throw unreadable(200);
+  return {
+    symbol,
+    ceiling: vndOf(row, 'ceilingPrice', 'ceiling'),
+    floor: vndOf(row, 'floorPrice', 'floor'),
+    reference: vndOf(row, 'basicPrice', 'referencePrice', 'reference'),
+    marketId: str(row.marketId),
+    status: str(row.securityStatus),
+    listingDate: str(row.listingDate),
+    raw: row,
+  };
+}
+
+// ── Giá hiện tại ─────────────────────────────────────────────
+
+interface LatestTrade {
+  price: number | null;
+  volume: number | null;
+  time: string | null;
+  raw: Record<string, unknown>;
+}
+
+/** Khớp lệnh gần nhất: { trades: [{ price, quantity, time, side?... }] } — parser dung thức */
+async function latestTrade(ctx: MarketCtx, symbol: string): Promise<LatestTrade | null> {
+  try {
+    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: PATHS.tradesLatest(symbol), query: { boardId: BOARD } });
+    const root = asRow(r);
+    const arr: unknown = Array.isArray(r) ? r : root.trades ?? root.data ?? [root];
+    const row = asRow(Array.isArray(arr) ? arr[0] : arr);
+    if (Object.keys(row).length === 0) return null;
+    return {
+      price: vnd(numOf(row, 'price', 'matchPrice', 'lastPrice', 'p')),
+      volume: numOf(row, 'quantity', 'volume', 'qty', 'q'),
+      time: str(row.time) ?? str(row.tradingTime) ?? str(row.transactionTime),
+      raw: row,
+    };
+  } catch {
+    return null; // secdef vẫn đủ dùng cho trần/sàn/TC
+  }
+}
+
+/**
+ * GET /api/stocks/{code}: giá hiện tại = khớp gần nhất, trần/sàn/tham chiếu từ secdef.
+ * Trường DNSE không cung cấp (PER/PBR/EPS phân tích cơ bản) thì null theo hợp đồng.
+ */
+export async function stockInfo(ctx: MarketCtx, code: string): Promise<StockInfoResult> {
+  const sec = await secdef(ctx, code);
+  const trade = await latestTrade(ctx, code);
+  const price = trade?.price ?? null;
+  const ref = sec.reference;
+  const change = price !== null && ref !== null ? price - ref : null;
+  const changeRate = change !== null && ref ? Math.round((change / ref) * 10000) / 100 : null;
+  return {
+    code,
+    name: searchListing(code)?.name ?? null,
+    price,
+    change,
+    changeRate,
+    volume: trade?.volume ?? null,
+    open: vndOf(trade?.raw ?? {}, 'openPrice', 'open'),
+    high: vndOf(trade?.raw ?? {}, 'highPrice', 'high', 'highestPrice'),
+    low: vndOf(trade?.raw ?? {}, 'lowPrice', 'low', 'lowestPrice'),
+    upperLimit: sec.ceiling,
+    lowerLimit: sec.floor,
+    high250: null,
+    low250: null,
+    marketCap: null,
+    per: null,
+    pbr: null,
+    eps: null,
+    roe: null,
+    sales: null,
+    operatingProfit: null,
+    netIncome: null,
+  };
+}
+
+// ── Chart OHLC ───────────────────────────────────────────────
+
+/**
+ * period+unit (public API) -> resolution DNSE. Spec: 1,3,5,15,30 phút, 1h, 1D, 1W.
+ * DNSE không có: tick, nến 10/45 phút, tháng, năm.
+ */
+export function resolutionOf(q: ChartQuery): string | null {
+  if (q.period === 'minute') {
+    const m: Record<number, string> = { 1: '1', 3: '3', 5: '5', 15: '15', 30: '30', 60: '1h' };
+    return m[q.unit ?? 1] ?? null;
+  }
+  if (q.period === 'day') return '1D';
+  if (q.period === 'week') return '1W';
+  return null;
+}
+
+export interface OhlcBar {
+  timeSec: number;
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number | null;
+  volume: number | null;
+}
+
+/**
+ * Phân tích response /price/ohlc. Spec: TradingView UDF { t:[], o:[], h:[], l:[], c:[], v:[] }
+ * (t là unix seconds). Dung thức thêm kiểu mảng object phòng khi version đổi.
+ */
+export function parseOhlc(r: unknown): OhlcBar[] {
+  const root = r && typeof r === 'object' && !Array.isArray(r) ? (r as Record<string, unknown>) : null;
+  if (root && Array.isArray(root.t) && Array.isArray(root.o)) {
+    const len = (root.t as unknown[]).length;
+    const out: OhlcBar[] = [];
+    for (let i = 0; i < len; i++) {
+      out.push({
+        timeSec: num((root.t as unknown[])[i]) ?? 0,
+        open: num((root.o as unknown[])[i]),
+        high: num((root.h as unknown[])[i]),
+        low: num((root.l as unknown[])[i]),
+        close: num((root.c as unknown[])[i]),
+        volume: num((root.v as unknown[])[i]),
+      });
+    }
+    return out;
+  }
+  const arr: unknown = Array.isArray(r) ? r : root?.bars ?? root?.data ?? root?.ohlc ?? null;
+  if (!Array.isArray(arr)) return [];
+  const out: OhlcBar[] = [];
+  for (const item of arr) {
+    const row = asRow(item);
+    const t = numOf(row, 't', 'time', 'timestamp', 'date') ?? 0;
+    out.push({
+      timeSec: t > 1e12 ? Math.floor(t / 1000) : t,
+      open: numOf(row, 'o', 'open'),
+      high: numOf(row, 'h', 'high'),
+      low: numOf(row, 'l', 'low'),
+      close: numOf(row, 'c', 'close'),
+      volume: numOf(row, 'v', 'volume', 'vol'),
+    });
+  }
+  return out;
+}
+
+/** yyyyMMdd từ unix seconds theo giờ Việt Nam (UTC+7) */
+export function vnDate(timeSec: number): string {
+  return new Date(timeSec * 1000 + 7 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+/** yyyyMMddHHMMSS (giờ VN) từ unix seconds, theo hợp đồng intraday */
+export function vnDateTime(timeSec: number): string {
+  const iso = new Date(timeSec * 1000 + 7 * 3600_000).toISOString();
+  return `${iso.slice(0, 10).replace(/-/g, '')}${iso.slice(11, 19).replace(/:/g, '')}`;
+}
+
+async function ohlc(ctx: MarketCtx, type: 'STOCK' | 'INDEX', symbol: string, resolution: string, count: number, isStock: boolean): Promise<OhlcBar[]> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Cửa sổ nhìn lại hào phóng theo khung; DNSE trả đủ thì cắt count ở ngoài
+  const minutesPerBar = resolution === '1D' ? 1440 : resolution === '1W' ? 10080 : resolution === '1h' ? 60 : Number(resolution) || 1;
+  const lookback = Math.max(count * minutesPerBar * 60 * 2, 30 * 86400);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET',
+    path: PATHS.ohlc,
+    query: { type, symbol, resolution, from: String(nowSec - lookback), to: String(nowSec) },
+  });
+  const bars = parseOhlc(r);
+  if (!isStock) return bars;
+  // Giá cổ phiếu nghìn đồng -> đồng; chỉ số giữ nguyên điểm
+  return bars.map((b) => ({ ...b, open: vnd(b.open), high: vnd(b.high), low: vnd(b.low), close: vnd(b.close) }));
+}
+
+function chartResult(code: string, q: ChartQuery, bars: OhlcBar[]): StockChartResult {
+  const intraday = q.period === 'minute' || q.period === 'tick';
+  const rows = bars.slice(-q.count).reverse().map((b): IntradayChartRow | DailyChartRow => intraday
+    ? { time: vnDateTime(b.timeSec), open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }
+    : { date: vnDate(b.timeSec), open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, amount: null });
+  return { code, period: q.period, unit: q.unit, rows, truncated: bars.length > q.count };
+}
+
+export async function stockChart(ctx: MarketCtx, code: string, q: ChartQuery): Promise<StockChartResult> {
+  const resolution = resolutionOf(q);
+  if (resolution === null) throw unreadable(200);
+  const bars = await ohlc(ctx, 'STOCK', code, resolution, q.count, true);
+  return chartResult(code, q, bars);
+}
+
+// ── Orderbook (dư lệnh) ──────────────────────────────────────
+
+/**
+ * GET /api/stocks/{code}/orderbook: bid/offer gần nhất.
+ * Spec: { quotes: [{ marketId, boardId, symbol, bid: [{price,quantity}], offer: [...], time }] }
+ * — giá nghìn đồng, thường 3 mức mỗi phía.
+ */
+export async function orderbook(ctx: MarketCtx, code: string): Promise<OrderbookResult> {
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: PATHS.quotesLatest(code), query: { boardId: BOARD } });
+  const root = asRow(r);
+  const arr: unknown = Array.isArray(r) ? r : root.quotes ?? root.data ?? [root];
+  const row = asRow(Array.isArray(arr) ? arr.find((x) => asRow(x).boardId === BOARD) ?? arr[0] : arr);
+  if (Object.keys(row).length === 0) throw unreadable(200);
+  const parseSide = (v: unknown): { price: number | null; qty: number | null }[] => {
+    if (!Array.isArray(v)) return [];
+    return v.slice(0, 10).map((lvl) => {
+      if (Array.isArray(lvl)) return { price: vnd(num(lvl[0])), qty: num(lvl[1]) };
+      const l = asRow(lvl);
+      return { price: vnd(numOf(l, 'price', 'p')), qty: numOf(l, 'quantity', 'qty', 'volume', 'q') };
+    });
+  };
+  const asks = parseSide(row.offer ?? row.asks ?? row.ask);
+  const bids = parseSide(row.bid ?? row.bids);
+  return {
+    code,
+    time: str(row.time) ?? str(row.tradingTime),
+    asks: asks.sort((a, b) => (a.price ?? 0) - (b.price ?? 0)),
+    bids: bids.sort((a, b) => (b.price ?? 0) - (a.price ?? 0)),
+    totalAskQty: numOf(row, 'totalOfferQtty', 'totalAskQty', 'totalAsk'),
+    totalBidQty: numOf(row, 'totalBidQtty', 'totalBidQty', 'totalBid'),
+  };
+}
+
+// ── Hồ sơ mã ─────────────────────────────────────────────────
+
+export async function stockProfile(ctx: MarketCtx, code: string): Promise<StockProfileResult> {
+  const sec = await secdef(ctx, code);
+  const listed = searchListing(code);
+  return {
+    code,
+    name: listed?.name ?? code,
+    market: listed?.exchange ?? (sec.marketId ? (EXCHANGE_OF_MARKET_ID[sec.marketId] ?? sec.marketId) : null),
+    state: sec.status,
+    auditInfo: null,
+    listedShares: numOf(sec.raw, 'listedShares', 'sharesOutstanding', 'listedVolume'),
+    listedDate: sec.listingDate !== null ? sec.listingDate.slice(0, 10).replace(/-/g, '') : null,
+    lastPrice: sec.reference,
+    orderWarning: null,
+  };
+}
+
+// ── Tìm mã ───────────────────────────────────────────────────
+
+/** GET /api/stocks/search: tìm trong danh mục niêm yết nhúng sẵn (offline, không cần gọi DNSE) */
+export function searchStocks(_ctx: MarketCtx, q: string): SearchStocksResult {
+  const needle = q.trim().toUpperCase();
+  const items: ListedRow[] = [];
+  if (/^[A-Z0-9]{2,10}$/.test(needle)) {
+    const exact = searchListing(needle);
+    if (exact) items.push(exact);
+  }
+  for (const row of allListings()) {
+    if (items.length >= 20) break;
+    if (items.some((i) => i.code === row.code)) continue;
+    if (row.code.includes(needle) || row.name.toUpperCase().includes(needle)) items.push(row);
+  }
+  return {
+    query: q,
+    items: items.map((i) => ({ code: i.code, name: i.name, market: i.exchange })),
+    truncated: items.length >= 20,
+  };
+}
+
+// ── Chỉ số ───────────────────────────────────────────────────
+
+/** Mã chỉ số public API -> mã DNSE. VNINDEX, VN30, HNXINDEX/HNX, HNX30, UPCOM */
+export function parseIndexCode(code: string): string {
+  const c = code.trim().toUpperCase();
+  const map: Record<string, string> = {
+    VNINDEX: 'VNINDEX', VNI: 'VNINDEX', VN30: 'VN30', HNXINDEX: 'HNXINDEX', HNX: 'HNXINDEX',
+    HNX30: 'HNX30', UPCOM: 'UPCOM', UPCOMINDEX: 'UPCOM',
+  };
+  const resolved = map[c];
+  if (!resolved) {
+    throw new DnseError('Mã chỉ số không hợp lệ. Dùng: VNINDEX, VN30, HNXINDEX, HNX30, UPCOM.', { answered: true, refused: true });
+  }
+  return resolved;
+}
+
+/**
+ * GET /api/index/{code}: chỉ số hiện tại từ /price/{indexName}/market-index (bản ghi mới nhất).
+ * Fallback: nến ngày nếu endpoint không trả được.
+ */
+export async function indexInfo(ctx: MarketCtx, code: string): Promise<IndexInfoResult> {
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+      method: 'GET',
+      path: PATHS.marketIndex(code),
+      query: { from: String(nowSec - 86400 * 7), to: String(nowSec), limit: '2', order: 'DESC' },
+    });
+    const root = asRow(r);
+    const arr: unknown = Array.isArray(r) ? r : root.data ?? root.indexes ?? root.marketIndex ?? [root];
+    const rows = (Array.isArray(arr) ? arr : []).map(asRow).filter((x) => Object.keys(x).length > 0);
+    if (rows.length > 0) {
+      const last = rows[0];
+      const prev = rows[1];
+      const price = numOf(last, 'valueIndexes', 'indexValue', 'value');
+      const prevClose = prev ? numOf(prev, 'valueIndexes', 'indexValue', 'value') : null;
+      const change = price !== null && prevClose !== null ? Math.round((price - prevClose) * 100) / 100 : null;
+      return {
+        code,
+        name: code,
+        price,
+        change,
+        changeRate: change !== null && prevClose ? Math.round((change / prevClose) * 10000) / 100 : null,
+        open: null,
+        high: null,
+        low: null,
+        volume: numOf(last, 'totalMatchVolume', 'volume'),
+        amount: numOf(last, 'totalMatchValue', 'totalValue'),
+        rising: numOf(last, 'advances', 'rising', 'upCount'),
+        unchanged: numOf(last, 'noChanges', 'unchanged'),
+        falling: numOf(last, 'declines', 'falling', 'downCount'),
+        upperLimit: null,
+        lowerLimit: null,
+      };
+    }
+  } catch {
+    // rơi xuống fallback nến ngày
+  }
+  const bars = await ohlc(ctx, 'INDEX', code, '1D', 2, false);
+  const last = bars[bars.length - 1];
+  const prev = bars.length > 1 ? bars[bars.length - 2] : null;
+  const price = last?.close ?? null;
+  const change = price !== null && prev?.close != null ? Math.round((price - prev.close) * 100) / 100 : null;
+  return {
+    code,
+    name: code,
+    price,
+    change,
+    changeRate: change !== null && prev?.close ? Math.round((change / prev.close) * 10000) / 100 : null,
+    open: last?.open ?? null,
+    high: last?.high ?? null,
+    low: last?.low ?? null,
+    volume: last?.volume ?? null,
+    amount: null,
+    rising: null,
+    unchanged: null,
+    falling: null,
+    upperLimit: null,
+    lowerLimit: null,
+  };
+}
+
+export async function indexChart(ctx: MarketCtx, code: string, q: ChartQuery): Promise<IndexChartResult> {
+  const resolution = resolutionOf(q);
+  if (resolution === null) throw unreadable(200);
+  const bars = await ohlc(ctx, 'INDEX', code, resolution, q.count, false);
+  return { ...chartResult(code, q, bars), name: code };
+}
+
+// ── Khối ngoại (NĐT nước ngoài) ──────────────────────────────
+
+/**
+ * GET /api/stocks/{code}/investors: giao dịch khối ngoại trong ngày.
+ * Spec: /price/{symbol}/foreign-trading cần from/to là unix seconds, khoảng tối đa 1 ngày.
+ */
+export async function stockInvestors(ctx: MarketCtx, code: string, _q: Query, _today: string) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  // Mốc 0h sáng nay giờ VN
+  const vnNow = new Date(Date.now() + 7 * 3600_000);
+  const midnightVnSec = Math.floor((Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()) - 7 * 3600_000) / 1000);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET',
+    path: PATHS.foreignTrading(code),
+    query: { boardId: BOARD, from: String(midnightVnSec), to: String(nowSec), limit: '500', order: 'DESC' },
+  });
+  const root = asRow(r);
+  const arr: unknown = Array.isArray(r) ? r : root.data ?? root.foreignTrading ?? root.items ?? [];
+  const rows = Array.isArray(arr) ? arr.map(asRow) : [];
+  // Cộng dồn mua/bán trong ngày từ các bản ghi (mỗi bản ghi một nhịp cập nhật hoặc khớp)
+  let buyQty = 0; let sellQty = 0; let buyAmount = 0; let sellAmount = 0; let room: number | null = null; let counted = false;
+  for (const row of rows) {
+    const bq = numOf(row, 'buyQuantity', 'foreignBuyQty', 'buyQty', 'buyVolume');
+    const sq = numOf(row, 'sellQuantity', 'foreignSellQty', 'sellQty', 'sellVolume');
+    const bv = numOf(row, 'buyValue', 'foreignBuyValue', 'buyAmount');
+    const sv = numOf(row, 'sellValue', 'foreignSellValue', 'sellAmount');
+    room = numOf(row, 'foreignRoom', 'room', 'remainingRoom') ?? room;
+    // Bản ghi kiểu snapshot tích lũy: bản mới nhất là tổng trong ngày
+    if (bq !== null || sq !== null) {
+      buyQty = bq ?? buyQty; sellQty = sq ?? sellQty;
+      buyAmount = bv ?? buyAmount; sellAmount = sv ?? sellAmount;
+      counted = true;
+      break; // order DESC: bản ghi đầu là snapshot mới nhất
+    }
+  }
+  return {
+    code,
+    investors: [{
+      investor: 'foreign',
+      buyQty: counted ? buyQty : null,
+      sellQty: counted ? sellQty : null,
+      buyAmount: counted ? buyAmount : null,
+      sellAmount: counted ? sellAmount : null,
+      netQty: counted ? buyQty - sellQty : null,
+      room,
+    }],
+    note: 'Khối ngoại (NĐT nước ngoài), tích lũy trong ngày. TTCK Việt Nam không công bố tự doanh/tổ chức trong nước theo phiên như Hàn Quốc.',
+  };
+}

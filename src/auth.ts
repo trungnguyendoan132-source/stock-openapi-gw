@@ -1,6 +1,6 @@
 /**
- * /api 요청 인증: Bearer "접속토큰.앱키.시크릿" 한 값 → 사용자, 그 사용자의 증권사, 그 증권사의 키 (키는 요청에서만 받는다)
- * 서버에는 증권사 키가 없고, 대신 쓸 키(fallback)도 없다.
+ * Xác thực /api: Bearer "accessToken.apiKey.apiSecret" một giá trị → user, broker của user, khóa của broker đó
+ * (khóa chỉ nhận từ request). Server không giữ khóa của công ty chứng khoán, cũng không có khóa thay thế.
  */
 
 import type { Broker, Brokers } from './brokers/types.ts';
@@ -14,45 +14,47 @@ export class AuthError extends Error {
   }
 }
 
-export const NO_TOKEN_MESSAGE = '접속 토큰이 없거나 올바르지 않습니다.';
-/** 통합 키의 모양이 틀렸을 때, 사용자(그래서 증권사)를 알기 전 (400). 사용자를 찾은 뒤에는 그 증권사의 messages.keyFormat */
-export const KEY_SHAPE_MESSAGE = 'Authorization 값은 "Bearer 통합키" 한 값이어야 합니다. 초대 화면에서 만든 통합 키를 그대로 넣으세요.';
-/** 키움의 문구 (옮긴 곳: brokers/kiwoom/onboarding.ts). 예전 이름으로도 읽을 수 있게 둔다 */
-export { KEY_FORMAT_MESSAGE, KEY_TAKEN_MESSAGE } from './brokers/kiwoom/onboarding.ts';
-const SUSPENDED_MESSAGE = '사용이 정지된 계정입니다. 운영자에게 문의하세요.';
-/** 사용자의 증권사가 이 서버에 붙어 있지 않을 때 (/api 와 링크 화면 공통) */
-export const BROKER_UNAVAILABLE_MESSAGE = '이 계정의 증권사는 이 서버에서 쓸 수 없습니다. 운영자에게 문의하세요.';
-/** 사용자의 거래 모드를 증권사가 내놓지 않을 때 (/api 와 링크 화면 공통) */
+export const NO_TOKEN_MESSAGE = 'Access token không có hoặc không đúng.';
+/** Khi hình dạng khóa hợp nhất sai, trước khi biết user là ai (400). Sau khi tìm thấy user thì dùng messages.keyFormat của broker đó */
+export const KEY_SHAPE_MESSAGE = 'Giá trị Authorization phải là một giá trị "Bearer khóa-hợp-nhất". Dán nguyên văn khóa hợp nhất tạo ở màn hình mời.';
+/** Compat cho mã cũ đọc tên này từ auth.ts */
+export { DNSE_KEY_FORMAT_MESSAGE as KEY_FORMAT_MESSAGE } from './brokers/dnse/onboarding.ts';
+export const KEY_TAKEN_MESSAGE =
+  'API key DNSE này đã được đăng ký cho một user khác. Nếu đúng là key của bạn, liên hệ người vận hành.';
+const SUSPENDED_MESSAGE = 'Tài khoản đang bị đình chỉ. Liên hệ quản trị viên.';
+/** Khi broker của user không gắn vào server này (chung cho /api và màn hình link) */
+export const BROKER_UNAVAILABLE_MESSAGE = 'Công ty chứng khoán của tài khoản này không dùng được ở server này. Liên hệ quản trị viên.';
+/** Khi broker không có chế độ giao dịch của user (chung cho /api và màn hình link) */
 export function modeUnavailableMessage(broker: Pick<Broker<any>, 'name'>, mode: User['mode']): string {
-  return `${broker.name}에는 ${mode === 'mock' ? '모의투자' : '실전투자'}가 없습니다. 운영자에게 문의하세요.`;
+  return `${broker.name} không có chế độ ${mode === 'mock' ? 'mô phỏng' : 'thật'}. Liên hệ quản trị viên.`;
 }
 
 export function authenticate(store: Store, brokers: Brokers, headers: Headers): { user: User; broker: Broker<any>; creds: unknown } {
-  // 비밀 값은 한 값으로만 받는다: Bearer <접속 토큰>.<키움 앱 키>.<키움 시크릿 키>
-  // Muse 처럼 요청 하나에 비밀 값을 하나만 싣는 에이전트도 쓸 수 있게 한 값이다. 접속 토큰에는 '.' 이 없다.
+  // Giá trị bí mật nhận một giá trị duy nhất: Bearer <access token>.<api_key base64url>.<api_secret base64url>
+  // Agent như Muse chỉ chở một giá trị bí mật mỗi request. Access token không chứa '.'.
   const match = /^Bearer\s+(\S+)$/i.exec(headers.get('authorization') ?? '');
   if (!match) throw new AuthError(401, NO_TOKEN_MESSAGE);
-  // 접속 토큰 뒤의 부분은 몇 개든 증권사가 읽는다 (키움은 둘, 모양이 틀리면 parseCreds 가 400)
+  // Phần sau access token do broker đọc (DNSE: hai phần base64url, sai hình thức thì parseCreds 400)
   const [token, ...rest] = match[1].split('.');
   if (!token || rest.length === 0 || rest.some((part) => !part)) throw new AuthError(400, KEY_SHAPE_MESSAGE);
   const user = store.findUserByToken(token);
   if (!user) throw new AuthError(401, NO_TOKEN_MESSAGE);
-  // 다른 증권사의 사용자를 이 서버에 있는 증권사로 다루지 않는다
+  // Không đối xử user của broker khác như broker có trên server này
   const broker = brokers[user.broker];
   if (!broker) throw new AuthError(403, BROKER_UNAVAILABLE_MESSAGE);
-  // 증권사가 없는 거래 모드의 사용자는 키를 읽기 전에 막는다 (증권사를 부르지 않는다)
+  // User ở chế độ broker không có bị chặn trước khi đọc key (không gọi broker)
   if (!broker.modes.includes(user.mode)) throw new AuthError(403, modeUnavailableMessage(broker, user.mode));
   const creds = broker.parseCreds(rest);
 
-  // 묶기는 요청 처리 전에 키움이 이 키로 토큰을 내준 뒤에 한다 (binding.ts) — 첫 요청의 오타 키가 묶이지 않게
+  // Ghim sau khi DNSE chấp nhận key này trong request đầu (binding.ts) — key gõ nhầm ở request đầu không bị ghim
   checkUser(user, broker, broker.fingerprint(creds));
 
   return { user, broker, creds };
 }
 
 /**
- * 주문을 보내기 직전에: 이 요청의 사용자(user)가 지금도 같은 증권사, 같은 접속 토큰이고 사용 중인가.
- * 아니면 새 요청이 받을 답으로 던진다: 지워졌거나 접속 토큰·증권사가 바뀌었으면 401, 사용 중이 아니면(정지) 403
+ * Ngay trước khi gửi lệnh: user của request này (user) có còn cùng broker, cùng access token và đang hoạt động không.
+ * Không thì ném câu trả lời request mới sẽ nhận: bị xóa hoặc đổi access token/broker thì 401, không hoạt động (đình chỉ) thì 403
  */
 export function requireUnchanged(store: Store, user: Pick<User, 'id' | 'broker' | 'tokenHash'>): void {
   const now = store.getUser(user.id);
@@ -60,7 +62,7 @@ export function requireUnchanged(store: Store, user: Pick<User, 'id' | 'broker' 
   if (now.status !== 'active') throw new AuthError(403, SUSPENDED_MESSAGE);
 }
 
-/** 이 사용자가 이 키(지문)로 쓸 수 있는가. 인증 때, 그리고 묶기에서 증권사를 기다린 뒤 다시 본다 */
+/** User này dùng được key (vân tay) này không. Lúc xác thực, và xem lại sau khi chờ broker ở ghim key */
 export function checkUser(user: User, broker: Pick<Broker<any>, 'messages'>, fingerprint: string): void {
   if (user.status !== 'active') throw new AuthError(403, SUSPENDED_MESSAGE);
   if (user.keyPin !== null && user.keyPin !== fingerprint) throw new AuthError(403, broker.messages.pinMismatch);
@@ -68,13 +70,13 @@ export function checkUser(user: User, broker: Pick<Broker<any>, 'messages'>, fin
 
 export function requirePermission(user: User, permission: Permission): void {
   if (!user.permissions.includes(permission)) {
-    throw new AuthError(403, `이 계정에는 '${permission}' 권한이 없습니다.`);
+    throw new AuthError(403, `Tài khoản này không có quyền '${permission}'.`);
   }
 }
 
-/** 권한 중 하나라도 있으면 통과 (예: 주문 내역은 잔고·매수·매도 중 하나) */
+/** Có một trong các quyền là qua (ví dụ: lịch sử lệnh cần một trong balance/buy/sell) */
 export function requireAnyPermission(user: User, permissions: readonly Permission[]): void {
   if (!permissions.some((p) => user.permissions.includes(p))) {
-    throw new AuthError(403, `이 계정에는 ${permissions.map((p) => `'${p}'`).join(', ')} 권한 중 하나가 필요합니다.`);
+    throw new AuthError(403, `Tài khoản này cần một trong các quyền ${permissions.map((p) => `'${p}'`).join(', ')}.`);
   }
 }

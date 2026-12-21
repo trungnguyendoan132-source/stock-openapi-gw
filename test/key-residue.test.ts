@@ -1,4 +1,4 @@
-/** 증권사가 답에 키와 토큰을 그대로 되돌려 보내도 응답, 주문 기록 파일, 사용자 파일, 운영자 화면 어디에도 남지 않는다 */
+/** DNSE nhắc lại key/trading token trong câu trả lời thì response, file nhật ký lệnh, file user, màn hình operator đều không lưu/chứa chúng */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,67 +7,58 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../src/app.ts';
 import { OrderLog } from '../src/audit.ts';
-import { KiwoomClient } from '../src/brokers/kiwoom/client.ts';
-import { kiwoomBroker } from '../src/brokers/kiwoom/index.ts';
-import { TossClient } from '../src/brokers/toss/client.ts';
-import { tossBroker } from '../src/brokers/toss/index.ts';
 import { Store } from '../src/store.ts';
-import { currentConsent, ENDPOINTS, kstPlus, tossConsent } from './helpers.ts';
+import { type Call, bearer, currentConsent, dnseOnly, FAKE_ACCOUNT, FAKE_API_KEY, FAKE_API_SECRET, FakeDnse, fakeDnseDeps, seedOrderPipeline } from './helpers.ts';
 
-const KEY = 'made-up-public-key-0001';
-const SECRET = 'made-up-secret-key-0001';
-const TOKEN = 'made-up-broker-token-0001';
-const ECHO = `${KEY} / ${SECRET} / ${TOKEN}`;
+const TRADING_TOKEN = 'tt-secret-trading-token-0001';
+const ECHO = `${FAKE_API_KEY} / ${FAKE_API_SECRET} / ${TRADING_TOKEN}`;
 
-test('keys and tokens a broker repeats in its answers stay out of replies, the stored files and the operator page', async () => {
+test('key và token DNSE nhắc lại trong trả lời không lọt vào response, file lưu trữ hay trang operator', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'kgw-residue-'));
   const store = new Store(join(dir, 'users.json'));
-  let kiwoomCode = 0;
-  const kiwoomFetch = (async (url: string) => Response.json(url.endsWith('/oauth2/token')
-    ? { token: TOKEN, expires_dt: kstPlus(86_400_000), return_code: 0, return_msg: ECHO }
-    : { return_code: kiwoomCode, return_msg: ECHO, ord_no: '0000001' })) as typeof fetch;
-  const tossFetch = (async (url: string) => {
-    if (url.endsWith('/oauth2/token')) return Response.json({ access_token: TOKEN, token_type: 'Bearer', expires_in: 86_400 });
-    if (url.endsWith('/api/v1/accounts')) return Response.json({ result: [{ accountNo: '111-11-111111', accountSeq: 1, accountType: 'BROKERAGE' }] });
-    return Response.json({ error: { code: 'bad-request', message: ECHO } }, { status: 400 });
-  }) as typeof fetch;
+  const fake = new FakeDnse();
+  seedOrderPipeline(fake);
+  // trading token cố định để bị "nhắc lại"
+  fake.stub('/registration/trading-token', { body: { 'trading-token': TRADING_TOKEN } });
+  // đặt lệnh: DNSE từ chối và nhắc lại cả key lẫn token trong message
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/orders`, (call: Call) => {
+    const path = new URL(call.url).pathname;
+    if (path === `/accounts/${FAKE_ACCOUNT}/orders` && Object.keys(call.body).length > 0) {
+      return { status: 400, body: { status: 'error', code: 'OA-400', message: `lỗi: ${ECHO}` } };
+    }
+    if (path.endsWith('/orders')) return { body: { orders: [] } };
+    return { body: {} };
+  });
+
   const app = createApp({
     store,
-    brokers: {
-      kiwoom: kiwoomBroker({ client: new KiwoomClient(ENDPOINTS, kiwoomFetch, { openSocket: async () => { throw new Error('없음'); } }), fillCheckWaitsMs: [0] }),
-      toss: tossBroker({ client: new TossClient({ rest: 'https://toss.test', fetch: tossFetch }), fillCheckWaitsMs: [0] }),
-    },
+    brokers: dnseOnly(fakeDnseDeps(fake)),
     orderLog: new OrderLog(join(dir, 'orders.jsonl')),
     admin: { verify: async () => 'boss@example.com' }, site: { publicOrigin: 'https://gw.test', serverIp: '127.0.0.1' },
   });
-  const join64 = (parts: string[]) => parts.map((p) => Buffer.from(p).toString('base64url')).join('.');
-  const seen: string[] = [];
-  const buy = async (broker: 'kiwoom' | 'toss', qty: number) => {
-    const user = store.createUser({ name: broker, mode: broker === 'toss' ? 'real' : 'mock', permissions: ['buy'], broker });
-    const { token } = store.redeemInvite(store.createInvite(user.id))!;
-    store.updateUser(user.id, { consent: broker === 'toss' ? tossConsent() : currentConsent() });
-    const keys = broker === 'toss' ? join64([KEY, SECRET]) : `${KEY}.${SECRET}`;
-    const r = await app.request('/api/orders/buy', {
-      method: 'POST', headers: { authorization: `Bearer ${token}.${keys}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ code: '005930', qty, type: 'market', confirm: true, waitSeconds: 0 }),
-    });
-    const text = await r.text();
-    seen.push(text);
-    store.deleteUser(user.id); // 같은 키를 다음 사용자가 쓸 수 있게
-    return JSON.parse(text).outcome as string;
-  };
+  const user = store.createUser({ name: 'a', mode: 'real', permissions: ['buy'] });
+  const { token } = store.redeemInvite(store.createInvite(user.id))!;
+  store.updateUser(user.id, { consent: currentConsent() });
+  const auth = bearer(token).get('authorization')!;
 
-  assert.equal(await buy('kiwoom', 1), 'accepted');
-  kiwoomCode = 20;
-  assert.equal(await buy('kiwoom', 2), 'rejected');
-  assert.equal(await buy('toss', 3), 'rejected');
+  const post = (path: string, body: unknown) =>
+    app.request(path, { method: 'POST', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
+  await post('/api/otp/verify', { otpType: 'email_otp', passcode: '123456' });
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market', confirm: true, waitSeconds: 0 });
+  const text = await r.text();
+  assert.equal(JSON.parse(text).outcome, 'rejected', text);
+
+  // giá trị bị che phải xuất hiện trong nhật ký (chứng tỏ message được ghi — chỉ là đã che)
   const log = readFileSync(join(dir, 'orders.jsonl'), 'utf8');
-  assert.equal(log.match(/\*\*\* \/ \*\*\* \/ \*\*\*/g)?.length, 3, 'the three answers were logged, with the keys hidden');
+  assert.ok(log.includes('***'), 'câu trả lời được ghi nhật ký với key đã che');
+
+  const seen: string[] = [text];
   for (const f of readdirSync(dir)) seen.push(readFileSync(join(dir, f), 'utf8'));
   seen.push(await (await app.request('/admin', { headers: { 'cf-access-jwt-assertion': 'x' } })).text());
-  assert.match(seen.at(-1)!, /\*\*\* \/ \*\*\*/, 'the operator page shows the logged answers');
-  for (const text of seen) {
-    for (const secret of [KEY, SECRET, TOKEN, join64([KEY]), join64([SECRET])]) assert.ok(!text.includes(secret), `${secret} in ${text.slice(0, 300)}`);
+  for (const t of seen) {
+    for (const secret of [FAKE_API_KEY, FAKE_API_SECRET, TRADING_TOKEN]) {
+      assert.ok(!t.includes(secret), `${secret} lọt vào: ${t.slice(0, 300)}`);
+    }
   }
 });

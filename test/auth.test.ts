@@ -3,22 +3,19 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Store } from '../src/store.ts';
-import { authenticate, AuthError, KEY_FORMAT_MESSAGE } from '../src/auth.ts';
-import { KiwoomClient } from '../src/brokers/kiwoom/client.ts';
-import { keyFingerprint } from '../src/brokers/kiwoom/index.ts';
-import { ENDPOINTS, FakeKiwoom, kiwoomOnly } from './helpers.ts';
+import { sha256, Store } from '../src/store.ts';
+import { authenticate, AuthError, KEY_FORMAT_MESSAGE, KEY_SHAPE_MESSAGE } from '../src/auth.ts';
+import { b64url, combinedKey, FAKE_API_KEY, FAKE_API_SECRET, FakeDnse, fakeDnseDeps, dnseOnly } from './helpers.ts';
 
-// 비밀 값은 한 값으로만 받는다: Authorization: Bearer <접속 토큰>.<키움 앱 키>.<키움 시크릿 키>
-// (Muse 는 요청 하나에 비밀 값을 하나만 실을 수 있고, 더 실으면 credential_ambiguity 로 거절한다)
-function setup(permissions: Array<'info' | 'balance' | 'buy' | 'sell' | 'condition'> = ['info']) {
+// Bí mật nhận một giá trị duy nhất: Authorization: Bearer <access token>.<b64url api_key>.<b64url api_secret>[.<tiểu khoản>]
+function setup(permissions: Array<'info' | 'balance' | 'buy' | 'sell'> = ['info']) {
   const dir = mkdtempSync(join(tmpdir(), 'kb-auth-'));
   const store = new Store(join(dir, 'users.json'));
-  const brokers = kiwoomOnly({ client: new KiwoomClient(ENDPOINTS, new FakeKiwoom().fetch) });
-  const user = store.createUser({ name: 'a', mode: 'mock', permissions });
+  const brokers = dnseOnly(fakeDnseDeps(new FakeDnse()));
+  const user = store.createUser({ name: 'a', mode: 'real', permissions });
   const { token } = store.redeemInvite(store.createInvite(user.id))!;
-  const cred = (appKey = 'APPKEY-1', secretKey = 'SECRET-1') =>
-    new Headers({ authorization: `Bearer ${token}.${appKey}.${secretKey}` });
+  const cred = (apiKey = FAKE_API_KEY, apiSecret = FAKE_API_SECRET) =>
+    new Headers({ authorization: `Bearer ${combinedKey(token, apiKey, apiSecret)}` });
   return { store, brokers, user, token, cred };
 }
 
@@ -32,86 +29,85 @@ function status(fn: () => unknown): number {
   return 200;
 }
 
-test('one combined bearer value "token.appKey.secret" authenticates as that user with those keys', () => {
+test('combined bearer token.b64(apiKey).b64(apiSecret) xác thực đúng user với key đó', () => {
   const { store, brokers, user, cred } = setup();
   const r = authenticate(store, brokers, cred());
   assert.equal(r.user.id, user.id);
-  assert.deepEqual(r.creds, { appKey: 'APPKEY-1', secretKey: 'SECRET-1' });
+  assert.deepEqual(r.creds, { apiKey: FAKE_API_KEY, apiSecret: FAKE_API_SECRET, accountNo: null });
 });
 
-test('a combined bearer value that is not exactly three parts is 400', () => {
+test('combined key có tiểu khoản (4 phần) xác thực được và đọc ra tiểu khoản', () => {
+  const { store, brokers, user, token } = setup();
+  const h = new Headers({ authorization: `Bearer ${combinedKey(token, FAKE_API_KEY, FAKE_API_SECRET, '0001234567')}` });
+  const r = authenticate(store, brokers, h);
+  assert.equal(r.user.id, user.id);
+  assert.equal((r.creds as { accountNo?: string }).accountNo, '0001234567');
+});
+
+test('combined key không đúng số phần là 400', () => {
   const { store, brokers, token } = setup();
-  for (const v of [token, `${token}.APPKEY-1`, `${token}.A.B.C`, `${token}..SECRET-1`]) {
+  const two = `${token}.${b64url(FAKE_API_KEY)}`;
+  const five = `${token}.${b64url(FAKE_API_KEY)}.${b64url(FAKE_API_SECRET)}.0001234567.EXTRA`;
+  for (const v of [token, two, five, `${token}..${b64url(FAKE_API_SECRET)}`]) {
     assert.equal(status(() => authenticate(store, brokers, new Headers({ authorization: `Bearer ${v}` }))), 400, v.replace(token, '<token>'));
   }
 });
 
-test('the old separate Kiwoom headers are not accepted', () => {
-  const { store, brokers, token } = setup();
-  const h = new Headers({ authorization: `Bearer ${token}`, 'x-kiwoom-app-key': 'APPKEY-1', 'x-kiwoom-secret-key': 'SECRET-1' });
-  assert.equal(status(() => authenticate(store, brokers, h)), 400);
-});
-
-test('missing or unknown access token is 401', () => {
+test('thiếu hoặc sai access token là 401', () => {
   const { store, brokers } = setup();
   assert.equal(status(() => authenticate(store, brokers, new Headers())), 401);
-  assert.equal(status(() => authenticate(store, brokers, new Headers({ authorization: 'Bearer kgw_wrong.APPKEY-1.SECRET-1' }))), 401);
+  const wrong = combinedKey('kgw_wrongwrongwrongwrongwrongwr', FAKE_API_KEY, FAKE_API_SECRET);
+  assert.equal(status(() => authenticate(store, brokers, new Headers({ authorization: `Bearer ${wrong}` }))), 401);
   assert.equal(status(() => authenticate(store, brokers, new Headers({ authorization: 'Basic abc' }))), 401);
 });
 
-test('suspended user is 403', () => {
+test('user bị đình chỉ là 403', () => {
   const { store, brokers, user, cred } = setup();
   store.updateUser(user.id, { status: 'suspended' });
   assert.equal(status(() => authenticate(store, brokers, cred())), 403);
 });
 
-test('authenticating alone does not pin a key (Kiwoom has not accepted it yet)', () => {
+test('chỉ xác thực không ghim key (DNSE chưa chấp nhận key)', () => {
   const { store, brokers, user, cred } = setup();
   authenticate(store, brokers, cred());
   assert.equal(store.getUser(user.id)!.keyPin, null);
 });
 
-test('a pinned token refuses a different Kiwoom app key', () => {
+test('token đã ghim từ chối api_key DNSE khác', () => {
   const { store, brokers, user, cred } = setup();
-  store.updateUser(user.id, { keyPin: keyFingerprint('APPKEY-1') });
-  assert.ok(!keyFingerprint('APPKEY-1').includes('APPKEY-1'), 'pin is a fingerprint, not the key');
+  const pin = sha256(`dnse-api-key:${FAKE_API_KEY}`);
+  store.updateUser(user.id, { keyPin: pin });
+  assert.ok(!pin.includes(FAKE_API_KEY), 'pin là vân tay, không phải key');
   assert.equal(status(() => authenticate(store, brokers, cred())), 200);
-  assert.equal(status(() => authenticate(store, brokers, cred('OTHER'))), 403);
+  assert.equal(status(() => authenticate(store, brokers, cred('OTHER-KEY-0123456789abcdef01234'))), 403);
 });
 
-test('clearing the pin lets the user bind a new Kiwoom key', () => {
+test('gỡ ghim cho phép user buộc key DNSE mới', () => {
   const { store, brokers, user, cred } = setup();
-  store.updateUser(user.id, { keyPin: keyFingerprint('APPKEY-1') });
+  store.updateUser(user.id, { keyPin: sha256(`dnse-api-key:${FAKE_API_KEY}`) });
   store.updateUser(user.id, { keyPin: null });
-  assert.equal(status(() => authenticate(store, brokers, cred('NEWKEY'))), 200);
+  assert.equal(status(() => authenticate(store, brokers, cred('NEWKEY-0123456789abcdef0123456'))), 200);
 });
 
-test('a kiwoom key with four parts and a known token answers 400 with the key format message', () => {
+test('key không decode được base64url với token đúng trả 400 kèm thông báo hình thức key', () => {
   const { store, brokers, token } = setup();
-  const h = new Headers({ authorization: `Bearer ${token}.APPKEY-1.SECRET-1.EXTRA` });
+  const h = new Headers({ authorization: `Bearer ${token}.not_valid_base64url!!!.x` });
   assert.throws(() => authenticate(store, brokers, h), (e) => e instanceof AuthError && e.status === 400 && e.message === KEY_FORMAT_MESSAGE);
 });
 
-test('a key with an empty part answers 400 before the user lookup', () => {
+test('key có phần trống trả 400 trước cả tra cứu user', () => {
   const { store, brokers } = setup();
-  const h = new Headers({ authorization: 'Bearer kgw_wrong..SECRET-1' });
+  const h = new Headers({ authorization: `Bearer kgw_wrong..${b64url(FAKE_API_SECRET)}` });
   assert.equal(status(() => authenticate(store, brokers, h)), 400);
 });
 
-test('a malformed key before the user is known answers 400 with a sentence that names no broker', () => {
+test('key sai hình thức trước khi biết user trả 400 với câu trung lập', () => {
   const { store, brokers, token } = setup();
-  const neutral = 'Authorization 값은 "Bearer 통합키" 한 값이어야 합니다. 초대 화면에서 만든 통합 키를 그대로 넣으세요.';
-  for (const v of [token, `${token}.`, `${token}..SECRET-1`, 'kgw_wrong..SECRET-1', '.APPKEY-1.SECRET-1']) {
+  for (const v of [token, `${token}.`, 'kgw_wrong..x', `.${b64url(FAKE_API_KEY)}.${b64url(FAKE_API_SECRET)}`]) {
     assert.throws(
       () => authenticate(store, brokers, new Headers({ authorization: `Bearer ${v}` })),
-      (e) => e instanceof AuthError && e.status === 400 && e.message === neutral,
+      (e) => e instanceof AuthError && e.status === 400 && e.message === KEY_SHAPE_MESSAGE,
       v.replace(token, '<token>'),
     );
   }
-});
-
-test('a key with four parts and an unknown token answers 401', () => {
-  const { store, brokers } = setup();
-  const h = new Headers({ authorization: 'Bearer kgw_wrong.APPKEY-1.SECRET-1.EXTRA' });
-  assert.equal(status(() => authenticate(store, brokers, h)), 401);
 });

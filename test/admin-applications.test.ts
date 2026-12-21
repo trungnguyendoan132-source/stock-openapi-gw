@@ -4,15 +4,17 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, sha256, type Application, type ApplicationInput, type User } from '../src/store.ts';
-import { KiwoomClient } from '../src/brokers/kiwoom/client.ts';
 import { OrderLog } from '../src/audit.ts';
 import { createApp, type Deps } from '../src/app.ts';
 import { Mailer, type MailMessage, type SendFn } from '../src/mailer.ts';
 import { MAIL_OUTCOME_LABELS, type AdminMailOutcome } from '../src/admin-pages.ts';
 import { purgeAndNotify } from '../src/link-mail.ts';
-import { NOTICE_ITEMS, NOTICE_VERSION } from '../src/notice.ts';
+import { DNSE_NOTICE } from '../src/brokers/dnse/notice.ts';
 import { esc } from '../src/pages.ts';
-import { ENDPOINTS, FakeKiwoom, kiwoomOnly } from './helpers.ts';
+import { dnseOnly, FakeDnse, fakeDnseDeps } from './helpers.ts';
+
+const NOTICE_ITEMS = DNSE_NOTICE.items;
+const NOTICE_VERSION = DNSE_NOTICE.version;
 
 const ORIGIN = 'https://gw.test';
 const CONTACT = 'help@example.com';
@@ -40,7 +42,7 @@ function setup(o: Opts = {}) {
   if (o.noMail) {
     writeFileSync(file, JSON.stringify({
       users: o.noMail.map((id) => ({
-        id, name: id, mode: 'mock', permissions: ['info'], status: 'active', tokenHash: sha256(`kgw_${id}`), keyPin: null,
+        id, name: id, mode: 'real', permissions: ['info'], status: 'active', tokenHash: sha256(`kgw_${id}`), keyPin: null,
         createdAt: '2026-11-01T00:00:00.000Z', lastUsedAt: null,
       })),
       invites: [],
@@ -62,7 +64,7 @@ function setup(o: Opts = {}) {
   const orderLog = new OrderLog(join(dir, 'orders.jsonl'));
   const deps: Deps = {
     store,
-    brokers: kiwoomOnly({ client: new KiwoomClient(ENDPOINTS, new FakeKiwoom().fetch), now }),
+    brokers: dnseOnly(fakeDnseDeps(new FakeDnse(), now)),
     orderLog,
     admin: { verify: async (jwt) => (jwt === 'good' ? 'boss@example.com' : null) },
     site: { publicOrigin: ORIGIN, serverIp: '203.0.113.10' },
@@ -88,7 +90,7 @@ function setup(o: Opts = {}) {
 
 function input(email: string, over: Partial<ApplicationInput> = {}): ApplicationInput {
   return {
-    email, name: '신청자', mode: 'real', permissions: ['info', 'buy'], reason: '테스트 사유',
+    email, name: 'Người đăng ký', mode: 'real', permissions: ['info', 'buy'], reason: 'lý do thử',
     consent: { version: NOTICE_VERSION, at: new Date(T0).toISOString() }, ...over,
   };
 }
@@ -146,14 +148,14 @@ async function until(cond: () => boolean, ms = 2000) {
 test('approve makes an approved user with the chosen mode and permissions, deletes the application and mails a 7-day invite', async () => {
   const s = setup();
   const a = pending(s.store, 'ann@example.com');
-  const r = await s.post(`/admin/applications/${a.id}/approve`, { mode: 'mock', perm: ['info', 'balance', 'hack'] });
+  const r = await s.post(`/admin/applications/${a.id}/approve`, { mode: 'real', perm: ['info', 'balance', 'hack'] });
   assert.equal(r.status, 200);
   const html = await r.text();
 
   assert.equal(s.store.listApplications().length, 0);
   const u = s.store.findUserByEmail('ann@example.com')!;
   assert.equal(u.status, 'approved');
-  assert.equal(u.mode, 'mock');
+  assert.equal(u.mode, 'real');
   assert.deepEqual(u.permissions, ['info', 'balance']);
   assert.deepEqual(u.consent, a.consent, 'the consent moves to the user');
   assert.equal(u.tokenHash, null);
@@ -161,11 +163,11 @@ test('approve makes an approved user with the chosen mode and permissions, delet
   assert.equal(s.sent.length, 1);
   const m = s.sent[0];
   assert.equal(m.to, 'ann@example.com');
-  assert.equal(m.subject, '[키움 중계 서버] 신청 승인');
-  assert.match(m.text, /승인/);
-  assert.ok(m.text.includes('7일'));
-  assert.match(m.text, /다른 사람이나 AI 에이전트에게 주지 말고/);
-  assert.ok(!m.text.includes('신청자') && !m.text.includes('테스트 사유'), 'no applicant text in the mail');
+  assert.equal(m.subject, '[Trung gian chứng khoán VN] Đăng ký được chấp thuận');
+  assert.match(m.text, /chấp thuận/);
+  assert.ok(m.text.includes('7 ngày'));
+  assert.match(m.text, /Không đưa cho người khác hay AI agent/);
+  assert.ok(!m.text.includes('Người đăng ký') && !m.text.includes('lý do thử'), 'no applicant text in the mail');
   const token = tokenIn(m)!;
   assert.equal(s.store.peekLink(token)?.kind, 'invite');
   assert.equal(s.store.peekLink(token)?.user?.id, u.id);
@@ -183,8 +185,8 @@ test('approve answers 404 for an unknown application and 400 for an unconfirmed 
   const s = setup();
   const unconfirmed = s.store.upsertApplication(input('new@example.com'));
   const a = pending(s.store, 'a@example.com');
-  assert.equal((await s.post('/admin/applications/nope/approve', { mode: 'mock', perm: 'info' })).status, 404);
-  assert.equal((await s.post(`/admin/applications/${unconfirmed.id}/approve`, { mode: 'mock', perm: 'info' })).status, 400);
+  assert.equal((await s.post('/admin/applications/nope/approve', { mode: 'real', perm: 'info' })).status, 404);
+  assert.equal((await s.post(`/admin/applications/${unconfirmed.id}/approve`, { mode: 'real', perm: 'info' })).status, 400);
   assert.equal((await s.post(`/admin/applications/${a.id}/approve`, { mode: 'paper', perm: 'info' })).status, 400);
   assert.equal(s.store.listUsers().length, 0);
   assert.equal(s.store.listApplications().length, 2);
@@ -208,7 +210,7 @@ test('when the invite mail does not go out the user is still approved and the pa
     assert.equal(u?.status, 'approved', outcome);
     assert.equal(s.store.listApplications().length, 0, outcome);
     assert.ok(html.includes(MAIL_OUTCOME_LABELS[outcome]), outcome);
-    assert.match(html, /메일이 나가지 않았습니다/, outcome);
+    assert.match(html, /Email mời không gửi được|không gửi được/, outcome);
     assert.ok(html.includes(`action="/admin/users/${u!.id}/invite"`), `${outcome}: offers the on-screen invite`);
 
     const link = await (await s.post(`/admin/users/${u!.id}/invite`)).text();
@@ -219,7 +221,7 @@ test('when the invite mail does not go out the user is still approved and the pa
 test('approving the same application twice at once makes one user and sends one mail', async () => {
   const s = setup();
   const a = pending(s.store, 'a@example.com');
-  const rs = await Promise.all([1, 2].map(() => s.post(`/admin/applications/${a.id}/approve`, { mode: 'mock', perm: 'info' })));
+  const rs = await Promise.all([1, 2].map(() => s.post(`/admin/applications/${a.id}/approve`, { mode: 'real', perm: 'info' })));
   assert.deepEqual(rs.map((r) => r.status).sort(), [200, 404]);
   assert.equal(s.store.listUsers().length, 1);
   assert.equal(s.sent.length, 1);
@@ -250,8 +252,8 @@ test('reject deletes the application and mails a rejection with the contact line
   assert.equal(s.sent.length, 1);
   const m = s.sent[0];
   assert.equal(m.to, 'a@example.com');
-  assert.equal(m.subject, '[키움 중계 서버] 신청 결과');
-  assert.match(m.text, /거절/);
+  assert.equal(m.subject, '[Trung gian chứng khoán VN] Kết quả đăng ký');
+  assert.match(m.text, /từ chối/);
   assert.ok(m.text.includes(CONTACT), 'the contact line');
   assert.equal(tokenIn(m), null);
   assert.ok(!m.text.includes('evil.example'), 'no applicant text in the mail');
@@ -297,14 +299,14 @@ test('reject-all deletes every pending application, keeps unconfirmed ones, and 
   const html = await r.text();
   assert.deepEqual(s.store.listApplications().map((a) => a.id), [unconfirmed.id]);
   assert.equal(s.sent.length, 2);
-  assert.match(html, /3건/);
-  assert.match(html, /보낸 메일 2건/);
-  assert.match(html, /보내지 못한 메일 1건/);
-  assert.ok(html.includes(`${MAIL_OUTCOME_LABELS.reserve} 1건`));
+  assert.match(html, /từ chối 3 đơn/);
+  assert.match(html, /gửi được 2/);
+  assert.match(html, /không gửi được 1/);
+  assert.ok(html.includes(`${MAIL_OUTCOME_LABELS.reserve} 1`));
 
   const again = await s.post('/admin/applications/reject-all', { confirm: 'on' });
   assert.equal(again.status, 200);
-  assert.match(await again.text(), /거절할 대기 신청이 없습니다/);
+  assert.match(await again.text(), /Không có đơn chờ nào/);
   assert.equal(s.sent.length, 2);
 });
 
@@ -314,7 +316,7 @@ test('a full queue empties even with the mail budget spent', async () => {
   const r = await s.post('/admin/applications/reject-all', { confirm: 'on' });
   assert.equal(r.status, 200);
   assert.equal(s.store.listApplications().length, 0);
-  assert.match(await r.text(), /보내지 못한 메일 30건/);
+  assert.match(await r.text(), /không gửi được 30/);
 });
 
 test('rejection notices never use the last 10 operator mails of the day; approvals and user mails still go out', async () => {
@@ -325,10 +327,10 @@ test('rejection notices never use the last 10 operator mails of the day; approva
   const html = await r.text();
   assert.equal(s.store.listApplications().length, 0, 'every application is still deleted');
   assert.equal(s.sent.length, 20, 'at most 20 rejection notices');
-  assert.match(html, /보낸 메일 20건/);
-  assert.match(html, /보내지 못한 메일 11건/);
-  assert.ok(html.includes(`${MAIL_OUTCOME_LABELS.reserve} 11건`), 'says how many were kept back for the reserve');
-  assert.equal(MAIL_OUTCOME_LABELS.reserve, '운영자 발송 예비분을 지키려고 보내지 않음');
+  assert.match(html, /gửi được 20/);
+  assert.match(html, /không gửi được 11/);
+  assert.ok(html.includes(`${MAIL_OUTCOME_LABELS.reserve} 11`), 'says how many were kept back for the reserve');
+  assert.equal(MAIL_OUTCOME_LABELS.reserve, 'không gửi để giữ phần dự trữ của operator');
 
   // 한 건 거절도 예비분을 쓰지 않는다
   const one = pending(s.store, 'one@example.com');
@@ -339,7 +341,7 @@ test('rejection notices never use the last 10 operator mails of the day; approva
 
   // 승인과 재발급 메일은 예비분을 쓴다
   const a = pending(s.store, 'approve@example.com');
-  const approved = await (await s.post(`/admin/applications/${a.id}/approve`, { mode: 'mock', perm: 'info' })).text();
+  const approved = await (await s.post(`/admin/applications/${a.id}/approve`, { mode: 'real', perm: 'info' })).text();
   assert.ok(approved.includes(MAIL_OUTCOME_LABELS.sent), 'the approval mail went out');
   const active = userWith(s.store, 'c@example.com', 'active');
   assert.ok((await (await s.post(`/admin/users/${active.id}/reissue-mail`)).text()).includes(MAIL_OUTCOME_LABELS.sent), 'the reissue mail went out');
@@ -360,7 +362,7 @@ test('reject-all sends its notices at most 5 at a time, after deleting everythin
   release();
   const html = await (await answer).text();
   assert.equal(s.sent.length, 8);
-  assert.match(html, /보낸 메일 8건/);
+  assert.match(html, /gửi được 8/);
 });
 
 test('auto-reject keeps the same reserve', async () => {
@@ -388,7 +390,7 @@ test('email: a user without one gets an address normalised and checked like /app
   // 한 번 넣은 주소는 바꾸지 않는다 (그 주소로 보낸 링크가 그대로 남는다)
   const again = await s.post('/admin/users/old/email', { email: 'fixed@example.com' });
   assert.equal(again.status, 400);
-  assert.match(await again.text(), /이미 메일이 있는 사용자/);
+  assert.match(await again.text(), /User đã có email/);
   assert.equal(s.store.getUser('old')?.email, 'old.person@example.com');
   assert.equal((await s.post('/admin/users/nope/email', { email: 'x@example.com' })).status, 404);
 });
@@ -401,7 +403,7 @@ test('email: refused when any user or application has the address, or the user a
   for (const email of ['taken@example.com', 'TAKEN@example.com', 'pending@example.com', 'unconfirmed@example.com']) {
     const r = await s.post('/admin/users/old/email', { email });
     assert.equal(r.status, 400, email);
-    assert.match(await r.text(), /이미/, email);
+    assert.match(await r.text(), /đã/, email);
   }
   assert.equal(s.store.getUser('old')?.email, null);
 
@@ -409,7 +411,7 @@ test('email: refused when any user or application has the address, or the user a
   assert.equal(s.store.getUser(member.id)?.email, 'taken@example.com');
 
   // 메일 없는 사용자 (관리 화면에서 만든 사용자)도 넣을 수 있다
-  const noMail = s.store.createUser({ name: 'n', mode: 'mock', permissions: [] });
+  const noMail = s.store.createUser({ name: 'n', mode: 'real', permissions: [] });
   assert.equal((await s.post(`/admin/users/${noMail.id}/email`, { email: 'n@example.com' })).status, 303);
   assert.equal(s.store.getUser(noMail.id)?.email, 'n@example.com');
 });
@@ -443,8 +445,8 @@ test('consent mail goes to a user with an email on the operator budget, with a 7
   const html = await r.text();
   assert.equal(s.sent.length, 1);
   assert.equal(s.sent[0].to, 'old@example.com');
-  assert.match(s.sent[0].text, /동의/);
-  assert.ok(s.sent[0].text.includes('7일'));
+  assert.match(s.sent[0].text, /đồng ý/);
+  assert.ok(s.sent[0].text.includes('7 ngày'));
   const token = tokenIn(s.sent[0])!;
   assert.equal(s.store.peekLink(token)?.kind, 'consent');
   assert.equal(s.mailer.stats().sent.admin, 1, 'consent mail uses the admin budget');
@@ -454,7 +456,7 @@ test('consent mail goes to a user with an email on the operator budget, with a 7
   s.clock.t += 7 * DAY - MIN;
   assert.ok(s.store.peekLink(token));
 
-  const noMail = s.store.createUser({ name: 'n', mode: 'mock', permissions: [] });
+  const noMail = s.store.createUser({ name: 'n', mode: 'real', permissions: [] });
   assert.equal((await s.post(`/admin/users/${noMail.id}/consent-mail`)).status, 400);
   assert.equal((await s.post('/admin/users/nope/consent-mail')).status, 404);
   assert.equal(s.sent.length, 1);
@@ -465,13 +467,13 @@ test('reissue mail only to an active user with an email', async () => {
   const active = userWith(s.store, 'a@example.com', 'active');
   const approved = userWith(s.store, 'p@example.com', 'approved');
   const suspended = userWith(s.store, 's@example.com', 'suspended');
-  const noMail = s.store.createUser({ name: 'n', mode: 'mock', permissions: [] });
+  const noMail = s.store.createUser({ name: 'n', mode: 'real', permissions: [] });
   s.store.issueToken(noMail.id);
 
   const reissue = await s.post(`/admin/users/${active.id}/reissue-mail`);
   assert.equal(reissue.status, 200);
   assert.equal(s.store.peekLink(tokenIn(s.sent[0])!)?.kind, 'reissue');
-  assert.ok(s.sent[0].text.includes('24시간'));
+  assert.ok(s.sent[0].text.includes('24 giờ'));
   assert.ok(!(await reissue.text()).includes(tokenIn(s.sent[0])!));
   for (const u of [approved, suspended, noMail]) {
     assert.equal((await s.post(`/admin/users/${u.id}/reissue-mail`)).status, 400, u.name);
@@ -507,21 +509,21 @@ test('a mail that went out while the user changed is reported, and its link is n
 });
 
 test('every send outcome has its Korean label', () => {
-  assert.equal(MAIL_OUTCOME_LABELS.sent, '보냈습니다');
-  assert.equal(MAIL_OUTCOME_LABELS.budget, '오늘 한도 초과');
-  assert.equal(MAIL_OUTCOME_LABELS.throttled, '같은 주소에 너무 자주 보냄');
-  assert.equal(MAIL_OUTCOME_LABELS.failed, '발송 실패');
-  assert.equal(MAIL_OUTCOME_LABELS.nomailer, '메일 발송 설정 없음');
+  assert.equal(MAIL_OUTCOME_LABELS.sent, 'đã gửi');
+  assert.equal(MAIL_OUTCOME_LABELS.budget, 'quá hạn mức hôm nay');
+  assert.equal(MAIL_OUTCOME_LABELS.throttled, 'gửi quá thường xuyên tới cùng địa chỉ');
+  assert.equal(MAIL_OUTCOME_LABELS.failed, 'gửi thất bại');
+  assert.equal(MAIL_OUTCOME_LABELS.nomailer, 'không có cấu hình gửi email');
 });
 
 // ── 화면에 한 번 보여 주는 링크 ──────────────────────────
 
 test('the invite button makes a 7-day /l/ link', async () => {
   const s = setup();
-  const u = s.store.createUser({ name: EVIL, mode: 'mock', permissions: [] });
+  const u = s.store.createUser({ name: EVIL, mode: 'real', permissions: [] });
   const html = await (await s.post(`/admin/users/${u.id}/invite`)).text();
   assert.ok(!html.includes(EVIL) && html.includes(esc(EVIL)), 'name escaped');
-  assert.ok(html.includes('7일'));
+  assert.ok(html.includes('7 ngày'));
   const code = linkOnPage(html);
   assert.equal(s.store.peekLink(code)?.kind, 'invite');
   s.clock.t += 7 * DAY - MIN;
@@ -558,28 +560,28 @@ test('the user card shows one label per status and the consent', async () => {
   const suspended = userWith(s.store, 's@example.com', 'suspended');
   const html = await s.adminHtml();
 
-  assert.match(cardOf(html, approved.id), /승인됨 \(키 입력 전\)/);
-  assert.match(cardOf(html, active.id), /사용 중/);
-  assert.match(cardOf(html, suspended.id), /<b class="warn">정지<\/b>/);
-  for (const u of [approved, active]) assert.doesNotMatch(cardOf(html, u.id), /<b class="warn">정지<\/b>/, u.status);
+  assert.match(cardOf(html, approved.id), /đã duyệt \(trước nhập key\)/);
+  assert.match(cardOf(html, active.id), /đang dùng/);
+  assert.match(cardOf(html, suspended.id), /<b class="warn">đình chỉ<\/b>/);
+  for (const u of [approved, active]) assert.doesNotMatch(cardOf(html, u.id), /<b class="warn">đình chỉ<\/b>/, u.status);
   assert.doesNotMatch(html, /충돌|중복 의심|기존 사용자|키 다시 넣기/, 'no markers from the removed overlap rules');
 
   const old = cardOf(html, 'old');
-  assert.match(old, /<button>메일 넣기<\/button>/, 'no address: the mail cell asks for one');
-  assert.ok(old.includes('고지 동의 없음 (초대 링크나 동의 메일의 체크 박스에서 받습니다)'), 'no consent: says where it is taken');
+  assert.match(old, /<button>Nhập email<\/button>/, 'no address: the mail cell asks for one');
+  assert.ok(old.includes('chưa đồng ý thông báo (nhận qua checkbox trong link mời hoặc email đồng ý)'), 'no consent: says where it is taken');
   assert.match(old, /name="email"/, 'a user without an address gets the email form');
-  assert.match(old, /<input type="email" name="email" placeholder="메일 주소" required/, 'an empty field, no value to fill in');
-  const label = `고지 동의(체크 박스: 책임 고지 ${NOTICE_ITEMS.length}개 항목, 개인정보 수집·이용과 국외 이전, 만 19세 이상) ${NOTICE_VERSION} 판, 2026-12-11 12:00`;
+  assert.match(old, /<input type="email" name="email" placeholder="địa chỉ email" required/, 'an empty field, no value to fill in');
+  const label = `đồng ý thông báo(checkbox: thông báo trách nhiệm ${NOTICE_ITEMS.length} mục, thu thập/sử dụng thông tin cá nhân, từ 18 tuổi) bản ${NOTICE_VERSION}`;
   assert.ok(cardOf(html, active.id).includes(label), 'the consent label names the checkboxes');
-  assert.ok(!cardOf(html, active.id).includes('다시 동의가 필요합니다'), 'current version: nothing to redo');
+  assert.ok(!cardOf(html, active.id).includes('bản cũ nên cần đồng ý lại'), 'current version: nothing to redo');
   assert.match(cardOf(html, active.id), /a@example\.com/);
   assert.doesNotMatch(cardOf(html, active.id), /name="email"/, 'a user with an address keeps it');
 
   // 재개는 정지된 사용자에게만
-  assert.match(cardOf(html, suspended.id), />재개<\/button>/);
+  assert.match(cardOf(html, suspended.id), />tiếp tục<\/button>/);
   for (const u of [approved, active]) {
-    assert.doesNotMatch(cardOf(html, u.id), />재개<\/button>/, u.status);
-    assert.match(cardOf(html, u.id), />정지<\/button>/, u.status);
+    assert.doesNotMatch(cardOf(html, u.id), />tiếp tục<\/button>/, u.status);
+    assert.match(cardOf(html, u.id), />đình chỉ<\/button>/, u.status);
   }
   // 상태에 맞는 메일 버튼
   assert.match(cardOf(html, active.id), /\/reissue-mail"/);
@@ -589,7 +591,7 @@ test('the user card shows one label per status and the consent', async () => {
 test('the applications list shows confirmed applications first, everything escaped', async () => {
   const s = setup();
   s.store.upsertApplication(input('later@example.com', { name: 'Unconfirmed Person' }));
-  pending(s.store, 'evil@example.com', { name: EVIL, reason: EVIL, mode: 'mock', permissions: ['condition'] });
+  pending(s.store, 'evil@example.com', { name: EVIL, reason: EVIL, mode: 'real', permissions: ['sell'] });
   const html = await s.adminHtml();
   assert.ok(!html.includes(EVIL), 'applicant text never raw');
   assert.ok(!html.includes('<form action="https://evil.example">'));
@@ -597,21 +599,21 @@ test('the applications list shows confirmed applications first, everything escap
   assert.ok(html.indexOf('evil@example.com') < html.indexOf('later@example.com'), 'pending before unconfirmed');
 
   const card = applicationCardOf(html, 'evil@example.com');
-  assert.match(card, /모의투자/);
-  assert.match(card, /조건검색/);
+  assert.match(card, /thật/);
+  assert.match(card, /bán/);
   assert.ok(card.includes(NOTICE_VERSION));
-  assert.match(card, /2026-12-11 12:00/);
+  assert.match(card, /2026-12-11 10:00/);
   assert.match(card, /\/approve"/);
   assert.match(card, /\/reject"/);
   const later = applicationCardOf(html, 'later@example.com');
-  assert.match(later, /확인 전/);
+  assert.match(later, /chưa xác nhận email/);
   assert.doesNotMatch(later, /\/approve"|\/reject"/, 'no actions before the email is confirmed');
   assert.match(html, /\/admin\/applications\/reject-all"/);
-  assert.match(html, /확인 대기 1건/);
+  assert.match(html, /chờ xử lý 1/);
 
   // 승인한 뒤의 결과 화면과 사용자 카드도 이스케이프
   const a = s.store.findApplicationByEmail('evil@example.com')!;
-  const result = await (await s.post(`/admin/applications/${a.id}/approve`, { mode: 'mock', perm: 'info' })).text();
+  const result = await (await s.post(`/admin/applications/${a.id}/approve`, { mode: 'real', perm: 'info' })).text();
   assert.ok(!result.includes(EVIL) && result.includes(esc(EVIL)));
   const after = await s.adminHtml();
   assert.ok(!after.includes(EVIL));
@@ -620,14 +622,14 @@ test('the applications list shows confirmed applications first, everything escap
 test('sign-up switch: on and off, and whether sign-up is really open with the missing conditions by name', async () => {
   const s = setup({ contact: false });
   let html = await s.adminHtml();
-  assert.match(html, /<td>키움증권<\/td><td><b>받지 않음<\/b>.*?<\/td><td>꺼짐<\/td>/, 'the Kiwoom row: closed, switch off');
-  assert.match(html, /빠진 것: OPERATOR_CONTACT, 스위치/);
+  assert.match(html, /<td>DNSE<\/td><td><b>không nhận<\/b>.*?<\/td><td>tắt<\/td>/, 'hàng DNSE: không nhận, công tắc tắt');
+  assert.match(html, /thiếu: OPERATOR_CONTACT, công tắc/);
 
   assert.equal((await s.post('/admin/apply/open', { open: 'on' })).status, 303);
   assert.equal(s.store.meta().applyOpen, true);
   html = await s.adminHtml();
-  assert.match(html, /<td>키움증권<\/td><td>.*?<\/td><td>켜짐<\/td>/, 'the Kiwoom row: switch on');
-  assert.match(html, /빠진 것: OPERATOR_CONTACT</);
+  assert.match(html, /<td>DNSE<\/td><td>.*?<\/td><td>bật<\/td>/, 'hàng DNSE: công tắc bật');
+  assert.match(html, /thiếu: OPERATOR_CONTACT</);
 
   assert.equal((await s.post('/admin/apply/open', { open: 'maybe' })).status, 400);
   assert.equal(s.store.meta().applyOpen, true);
@@ -636,14 +638,14 @@ test('sign-up switch: on and off, and whether sign-up is really open with the mi
 
   const all = setup({ mailer: false, turnstile: false });
   html = await all.adminHtml();
-  assert.match(html, /빠진 것: 메일 발송 설정, Turnstile 설정, 스위치/);
+  assert.match(html, /thiếu: cấu hình gửi email, cấu hình Turnstile, công tắc/);
   assert.ok(!html.includes(CONTACT), 'names only, never values');
 
   const open = setup();
   open.store.setMeta({ applyOpen: true });
   html = await open.adminHtml();
-  assert.match(html, /<td>키움증권<\/td><td><b>받는 중<\/b><\/td>/);
-  assert.doesNotMatch(html, /빠진 것/);
+  assert.match(html, /<td>DNSE<\/td><td><b>đang nhận<\/b><\/td>/);
+  assert.doesNotMatch(html, /thiếu/);
   assert.ok(!html.includes(CONTACT));
 });
 
@@ -654,10 +656,10 @@ test('the admin page shows today\'s and this month\'s mail counts and what is le
   await s.mailer.send('confirm', msg('b@example.com'));
   await s.mailer.send('admin', msg('c@example.com'));
   let html = await s.adminHtml();
-  assert.match(html, /신청 확인: 오늘 2 \/ 50통, 남음 48통/);
-  assert.match(html, /재발급·중단 요청: 오늘 0 \/ 20통, 남음 20통/);
-  assert.match(html, /운영자 발송: 오늘 1 \/ 30통, 남음 29통/);
-  assert.match(html, /이번 달 \(2026-12\): 3 \/ 2700통, 남음 2697통/);
+  assert.match(html, /xác nhận đăng ký: hôm nay 2 \/ 50 email, còn 48 email/);
+  assert.match(html, /cấp lại\/yêu cầu ngừng: hôm nay 0 \/ 20 email, còn 20 email/);
+  assert.match(html, /operator gửi: hôm nay 1 \/ 30 email, còn 29 email/);
+  assert.match(html, /tháng này \(2026-12\): 3 \/ 2700 email, còn 2697 email/);
   assert.doesNotMatch(html, /429/);
 
   // Cloudflare 가 429 를 주면 그날 공개 발송은 멈추고 운영자 발송만 남는다
@@ -666,10 +668,10 @@ test('the admin page shows today\'s and this month\'s mail counts and what is le
   await s.mailer.send('recover', msg('d@example.com'));
   html = await s.adminHtml();
   assert.match(html, /429/);
-  assert.match(html, /신청 확인: 오늘 2 \/ 50통, 남음 0통/);
-  assert.match(html, /운영자 발송: 오늘 1 \/ 30통, 남음 29통/);
+  assert.match(html, /xác nhận đăng ký: hôm nay 2 \/ 50 email, còn 0 email/);
+  assert.match(html, /operator gửi: hôm nay 1 \/ 30 email, còn 29 email/);
 
-  assert.match(await setup({ mailer: false }).adminHtml(), /메일 발송 설정 없음/);
+  assert.match(await setup({ mailer: false }).adminHtml(), /không có cấu hình gửi email/);
 });
 
 // ── 같은 출처 POST, GET 은 보기만 ───────────────────────
@@ -680,7 +682,7 @@ function newRoutes(s: ReturnType<typeof setup>): { path: string; form: Form }[] 
   const suspended = userWith(s.store, 's@example.com', 'suspended');
   return [
     { path: '/admin/apply/open', form: { open: 'on' } },
-    { path: `/admin/applications/${a.id}/approve`, form: { mode: 'mock', perm: 'info' } },
+    { path: `/admin/applications/${a.id}/approve`, form: { mode: 'real', perm: 'info' } },
     { path: `/admin/applications/${a.id}/reject`, form: {} },
     { path: '/admin/applications/reject-all', form: { confirm: 'on' } },
     { path: '/admin/users/fine/email', form: { email: 'new@example.com' } },
@@ -718,8 +720,8 @@ test('a user card marks a consent for an older notice version as needing a new c
   const u = userWith(s.store, 'o@example.com', 'active');
   s.store.updateUser(u.id, { consent: { version: '2000-01-01', at: '2026-12-11T03:00:00.000Z' } });
   const card = cardOf(await s.adminHtml(), u.id);
-  assert.ok(card.includes('2000-01-01 판'), 'the old version is shown');
-  assert.ok(card.includes('옛 판이라 다시 동의가 필요합니다'), 'and marked');
+  assert.ok(card.includes('bản 2000-01-01'), 'the old version is shown');
+  assert.ok(card.includes('bản cũ nên cần đồng ý lại'), 'and marked');
 });
 
 test('an application card names what was consented to, like the user card', async () => {
@@ -727,5 +729,5 @@ test('an application card names what was consented to, like the user card', asyn
   s.store.confirmApplication(s.store.upsertApplication(input('c@example.com')).id);
   const html = await s.adminHtml();
   const card = applicationCardOf(html, 'c@example.com');
-  assert.ok(card.includes(`고지 동의(체크 박스: 책임 고지 ${NOTICE_ITEMS.length}개 항목, 개인정보 수집·이용과 국외 이전, 만 19세 이상) ${NOTICE_VERSION} 판`), card);
+  assert.ok(card.includes(`đồng ý thông báo(checkbox: thông báo trách nhiệm ${NOTICE_ITEMS.length} mục, thu thập/sử dụng thông tin cá nhân, từ 18 tuổi) bản ${NOTICE_VERSION}`), card);
 });

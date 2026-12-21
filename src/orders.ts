@@ -26,14 +26,14 @@ function nameField(tools: OrderTools, code: string): { name?: string } {
   return name ? { name } : {};
 }
 
-/** n: 증권사 짧은 이름 (Broker.shortName) */
+/** n: tên ngắn công ty chứng khoán (Broker.shortName) */
 const unknownMessage = (n: string) =>
-  `${n} 응답을 받지 못해 주문 접수 여부를 알 수 없습니다. 잔고나 주문 내역을 먼저 확인하고, 다시 주문할지 사용자에게 물어보세요.`;
+  `Không nhận được trả lời của ${n} nên không rõ lệnh đã được tiếp nhận chưa. Kiểm tra danh mục hoặc sổ lệnh trước, rồi hỏi user có đặt lại không.`;
 
 const DUPLICATE_WINDOW_MS = 10_000;
-/** n: 증권사 짧은 이름 (Broker.shortName) */
-const duplicateMessage = (n: string) => `같은 주문(종목·수량·유형·가격)을 10초 안에 다시 보내서 막았습니다. ${n}에는 보내지 않았습니다. `
-  + '앞 주문이 들어갔는지 order-status, orders, fills 로 먼저 확인하고, 정말 한 번 더 주문하려면 사용자에게 확인받은 뒤 잠시 후 다시 보내세요.';
+/** n: tên ngắn công ty chứng khoán (Broker.shortName) */
+const duplicateMessage = (n: string) => `Lệnh giống hệt (mã·khối lượng·loại·giá) vừa gửi trong 10 giây nên đã chặn. Chưa gửi gì tới ${n}. `
+  + 'Kiểm tra lệnh trước đã vào chưa bằng order-status, orders, fills rồi hẵng hỏi user nếu thật sự muốn đặt thêm một lần nữa.';
 
 /** 같은 주문을 10초 안에 또 보내려 하면 true. 아니면 지금 보내는 것으로 적어 둔다 (결과와 상관없이) */
 export function isDuplicate(tools: OrderTools, key: string): boolean {
@@ -56,7 +56,7 @@ function textOf(e: unknown): string | null {
 
 /** 던져진 값 → 기록·답에 쓸 글. 글로 읽을 수 없으면 정해진 글 */
 function errorText(e: unknown): string {
-  return textOf(e) ?? '알 수 없는 오류';
+  return textOf(e) ?? 'lỗi không rõ';
 }
 
 /** 증권사가 거절한다고 답했으면 그 글, 아니면 null. refused 나 글을 읽을 수 없으면 거절로 보지 않는다 (접수 여부를 모른다) */
@@ -89,7 +89,7 @@ function beforeSend<T>(values: T): T {
   try {
     return jsonCopy(values);
   } catch {
-    throw new Error('기록하거나 답할 수 없는 주문 값이라 보내지 않았습니다');
+    throw new Error('giá trị lệnh không ghi log hay trả lời được nên không gửi');
   }
 }
 
@@ -107,30 +107,30 @@ const REPLY_OWN = ['ok', 'outcome', 'message', 'order', 'preview', 'error', 'fil
 /** 주문 미리보기·결과(접수·거절·알 수 없음)의 맨 끝 두 칸. 공통 코드가 port 에서 정한다 (증권사 칸은 덮어쓰지 못한다) */
 const brokerOf = (port: Broker<any>) => ({ broker: port.id, brokerName: port.name });
 
-const PREVIEW_MSG = '아직 주문하지 않았습니다. 사용자에게 이 내용을 확인받은 뒤, 같은 내용에 "confirm": true 를 붙여 다시 보내면 접수됩니다.';
+const PREVIEW_MSG = 'Chưa đặt lệnh. Hỏi user xác nhận nội dung này, rồi gửi lại y nguyên kèm "confirm": true là lệnh được tiếp nhận.';
 
-/** 모의투자가 없는 증권사(모드에 mock 이 없음)는 매수·매도 미리보기에 모든 주문이 실제 주문이라고 덧붙인다. 모의투자가 있는 증권사의 글은 그대로 */
+/** Công ty không có mô phỏng (modes không có mock) thì xem trước mua/bán nhắc thêm mọi lệnh đều là lệnh thật */
 const previewMessage = (port: Broker<any>) =>
-  (port.modes.includes('mock') ? PREVIEW_MSG : `${PREVIEW_MSG} ${port.shortName}에는 모의투자가 없어 모든 주문이 실제 주문입니다.`);
+  (port.modes.includes('mock') ? PREVIEW_MSG : `${PREVIEW_MSG} ${port.shortName} không có mô phỏng nên mọi lệnh đều là lệnh thật bằng tiền thật.`);
 
-const RECEIPT_UNREADABLE_MSG = '접수됐지만 증권사 응답을 읽지 못해 번호를 알 수 없습니다. 다시 보내지 말고 내역에서 먼저 확인하세요.';
+const RECEIPT_UNREADABLE_MSG = 'Đã tiếp nhận nhưng không đọc được trả lời của công ty chứng khoán nên không biết mã lệnh. ĐỪNG gửi lại — kiểm tra sổ lệnh trước.';
 
-/** 기록 한 줄에서 결과 말고 나머지. 증권사(broker)는 꼭 넣는다 */
+/** Một dòng nhật ký trừ kết quả. broker bắt buộc có */
 export type LogBase = Omit<OrderEntry, 'outcome' | 'orderNo' | 'message' | 'broker'> & { broker: BrokerId };
 
-/** 접수됐을 때 기록할 번호(log)와 돌려줄 번호(reply), 증권사 메시지 */
+/** Khi tiếp nhận: mã ghi nhật ký (log) và mã trả về (reply), thông điệp broker */
 export interface Sent<R> {
-  log: Pick<OrderEntry, 'orderNo' | 'registeredDate'>;
+  log: Pick<OrderEntry, 'orderNo'>;
   reply: R;
   message: string;
 }
 
 /**
- * 주문 요청을 한 번만 보내고 결과를 한 줄 기록한다. 실패해도 다시 보내지 않는다.
- * base·summary·unknownMsg 는 beforeSend 를 거친 값이다 (기록·답을 쓰다가 던지지 않는다).
- * try 안에는 send 만 둔다. send 가 끝나면(resolve) 결과는 접수이고 그 뒤 무엇을 읽어도 바뀌지 않는다:
- * read 로 꺼낸 접수 응답을 읽을 수 없거나 JSON 이 아니면 번호 null·정해진 메시지로, 회신(reply)이 그러면 회신 칸 없이 기록·답한다.
- * 증권사의 접수 응답은 공통 칸(ok, outcome, message, order, 기록의 사용자·증권사 등)을 덮어쓰지 못한다
+ * Gửi yêu cầu lệnh đúng một lần và ghi kết quả một dòng. Thất bại không gửi lại.
+ * base·summary·unknownMsg là giá trị đã qua beforeSend (không ném giữa chừng khi đang viết nhật ký/trả lời).
+ * Trong try chỉ có send. send xong (resolve) thì kết quả là tiếp nhận và đọc gì sau đó cũng không đổi:
+ * biên nhận read lấy ra không đọc được hoặc không phải JSON thì mã null·thông điệp cố định; reply hỏng thì ghi/trả không có ô reply.
+ * Trả lời tiếp nhận của broker không ghi đè ô chung (ok, outcome, message, order, user/broker của nhật ký…)
  */
 export async function sendOnce<T, S>(
   send: () => Promise<T>, read: (r: T) => Sent<object>, base: LogBase, summary: S, log: OrderLog, unknownMsg: string,
@@ -139,7 +139,7 @@ export async function sendOnce<T, S>(
   try {
     r = await send();
   } catch (e) {
-    // 증권사가 거절한다고 답한 경우만 "거절". 그 밖(시간 초과·네트워크·5xx·읽을 수 없는 오류)은 접수 여부를 모른다
+    // Chỉ khi broker trả lời từ chối mới là "rejected". Còn lại (timeout/mạng/5xx/lỗi không đọc được) không biết tiếp nhận chưa
     const refusal = refusalText(e);
     if (refusal !== null) {
       log.append({ ...base, outcome: 'rejected', orderNo: null, message: refusal });
@@ -148,26 +148,26 @@ export async function sendOnce<T, S>(
     log.append({ ...base, outcome: 'unknown', orderNo: null, message: errorText(e) });
     return { status: 500 as const, body: { ok: false as const, outcome: 'unknown' as const, error: unknownMsg, order: summary } };
   }
-  // 여기부터 접수. 증권사 값은 지켜서 읽는다
+  // Từ đây là tiếp nhận. Giá trị broker đọc cẩn thận
   let sent: Sent<object> | undefined;
   try {
     sent = read(r);
   } catch {
-    // 읽지 못함: 아래에서 번호 없이 접수
+    // không đọc được: tiếp nhận không mã bên dưới
   }
-  // 기록에는 주문번호와 (요청에 없던) 등록일, 메시지만 받는다
-  let receipt: Pick<OrderEntry, 'orderNo' | 'registeredDate' | 'message'> = { orderNo: null, message: RECEIPT_UNREADABLE_MSG };
+  // Nhật ký chỉ nhận mã lệnh và thông điệp
+  let receipt: Pick<OrderEntry, 'orderNo' | 'message'> = { orderNo: null, message: RECEIPT_UNREADABLE_MSG };
   try {
-    const { orderNo, registeredDate } = sent!.log;
-    receipt = jsonCopy({ orderNo, ...(registeredDate === undefined || base.registeredDate !== undefined ? {} : { registeredDate }), message: sent!.message });
+    const { orderNo } = sent!.log;
+    receipt = jsonCopy({ orderNo, message: sent!.message });
   } catch {
-    // 번호 없이 접수
+    // tiếp nhận không mã
   }
   let reply: Record<string, unknown> = {};
   try {
     reply = without(fieldsOf(jsonCopy(sent!.reply)), REPLY_OWN);
   } catch {
-    // 회신 칸 없이 접수
+    // tiếp nhận không ô reply
   }
   log.append({ ...base, outcome: 'accepted', ...receipt });
   return { status: 200 as const, body: { ok: true as const, outcome: 'accepted' as const, ...reply, message: receipt.message, order: summary } };
@@ -271,7 +271,7 @@ export interface PreparedOrder<S extends object = object, R extends object = obj
   /** 10초 안 같은 주문 막기: key 는 사용자·증권사를 뺀 값, message 는 409 의 error. 막지 않으면 null (증권사가 꼭 정한다) */
   duplicate: { key: string; message: string } | null;
   /** 증권사가 정하는 기록 칸. 키 순서가 기록 줄의 순서다 */
-  log: Pick<OrderEntry, 'side' | 'code' | 'qty' | 'type' | 'price'> & Partial<Pick<OrderEntry, 'originalOrderNo' | 'registeredDate'>>;
+  log: Pick<OrderEntry, 'side' | 'code' | 'qty' | 'type' | 'price'> & Partial<Pick<OrderEntry, 'originalOrderNo'>>;
   unknownMessage: string;
   /** 공통 코드가 요청의 confirm 이 true 이고 같은 주문이 아닐 때만, 한 번만 이 객체의 메서드로 부른다 (this 는 이 PreparedOrder) */
   send: () => Promise<Sent<R>>;
@@ -289,7 +289,7 @@ export async function runPrepared<C>(port: Broker<C>, ctx: OpCtx<C>, p: Prepared
     return { status: 200, body: { preview: true, order: p.summary, ...without(fieldsOf(jsonCopy(await p.preview())), PREVIEW_OWN), ...brokerOf(port) } };
   }
   // 증권사가 정하는 기록 칸만 이 순서로 옮긴다 (사용자·증권사·결과 칸은 덮어쓰지 못한다)
-  const { side, code, qty, type, price, originalOrderNo, registeredDate } = p.log;
+  const { side, code, qty, type, price, originalOrderNo } = p.log;
   const base: LogBase = {
     at: new Date().toISOString(),
     userId: ctx.user.id,
@@ -304,7 +304,6 @@ export async function runPrepared<C>(port: Broker<C>, ctx: OpCtx<C>, p: Prepared
     type,
     price,
     ...(originalOrderNo === undefined ? {} : { originalOrderNo }),
-    ...(registeredDate === undefined ? {} : { registeredDate }),
   };
   const checked = beforeSend({ base, summary: p.summary, unknownMessage: p.unknownMessage });
   // 그 사이 사용자가 정지되거나 증권사·접속 토큰이 바뀌었으면 보내지 않고 던진다.

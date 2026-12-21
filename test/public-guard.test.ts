@@ -19,14 +19,14 @@ test('IPv6 addresses in one /64 share a key', () => {
   assert.equal(k('2001:db8:1:2:aaaa:bbbb:cccc:dddd'), '2001:db8:1:2::/64');
   assert.equal(k('2001:db8:1:2:1::1'), k('2001:db8:1:2:ffff:ffff:ffff:ffff'));
   assert.notEqual(k('2001:db8:1:3::1'), k('2001:db8:1:2::1'));
-  // 압축 표기도 같은 /64
+  // viết tắt cũng cùng /64
   assert.equal(k('2001:db8::1'), '2001:db8:0:0::/64');
   assert.equal(k('2001:DB8:0:0:5::1'), '2001:db8:0:0::/64');
   assert.equal(k('::1'), '0:0:0:0::/64');
 });
 
 test('same-origin check', () => {
-  const origin = 'https://kiwoom-gw.example.com';
+  const origin = 'https://dnse-gw.example.com';
   assert.equal(sameOrigin(h({ 'sec-fetch-site': 'same-origin' }), origin), true);
   assert.equal(sameOrigin(h({ origin }), origin), true);
   assert.equal(sameOrigin(h({ 'sec-fetch-site': 'cross-site' }), origin), false);
@@ -36,23 +36,23 @@ test('same-origin check', () => {
   assert.equal(sameOrigin(h({}), origin), false);
 });
 
-test('DailyCounter limits per key and resets the next KST day', () => {
-  let now = Date.UTC(2026, 11, 11, 3, 0, 0); // KST 12:00
+test('DailyCounter limits per key and resets the next VN day', () => {
+  let now = Date.UTC(2026, 11, 11, 5, 0, 0); // VN 12:00
   const c = new DailyCounter(() => now);
   assert.equal(c.hit('a', 3), true);
   assert.equal(c.hit('a', 3), true);
   assert.equal(c.hit('a', 3), true);
   assert.equal(c.hit('a', 3), false);
   assert.equal(c.hit('a', 3), false);
-  assert.equal(c.hit('b', 3), true); // 다른 키는 따로
-  now = Date.UTC(2026, 11, 11, 14, 59, 59); // KST 23:59:59 같은 날
+  assert.equal(c.hit('b', 3), true); // key khác đếm riêng
+  now = Date.UTC(2026, 11, 11, 16, 59, 59); // VN 23:59:59 cùng ngày
   assert.equal(c.hit('a', 3), false);
-  now = Date.UTC(2026, 11, 11, 15, 0, 0); // KST 다음 날 00:00
+  now = Date.UTC(2026, 11, 11, 17, 0, 0); // VN ngày hôm sau 00:00
   assert.equal(c.hit('a', 3), true);
 });
 
 test('DailyCounter prunes old days', () => {
-  let now = Date.UTC(2026, 11, 11, 3, 0, 0);
+  let now = Date.UTC(2026, 11, 11, 5, 0, 0);
   const c = new DailyCounter(() => now);
   for (let i = 0; i < 100; i++) c.hit(`k${i}`, 1);
   assert.equal(c.size(), 100);

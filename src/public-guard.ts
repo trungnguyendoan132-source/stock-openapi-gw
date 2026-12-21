@@ -1,7 +1,7 @@
 /**
- * 공개 화면(/apply, /recover, 링크 POST)을 지키는 부품: 접속 IP 키, 같은 출처 확인,
- * 하루 횟수 세기, Turnstile 확인, 메일 도메인(MX) 확인, 본문 크기 제한.
- * 헤더·본문·토큰·IP 는 로그에 남기지 않는다. IP 는 메모리에서 하루만 센다.
+ * Các bộ phận bảo vệ màn hình công khai (/apply, /recover, link POST): khóa IP truy cập, kiểm tra cùng nguồn,
+ * đếm lượt theo ngày, xác nhận Turnstile, kiểm tra domain email (MX), giới hạn kích thước body.
+ * Header/body/token/IP không ghi vào log. IP chỉ đếm trong bộ nhớ một ngày.
  */
 
 import { promises as dnsPromises } from 'node:dns';
@@ -9,7 +9,7 @@ import { isIP } from 'node:net';
 
 export const PUBLIC_BODY_LIMIT = 8 * 1024;
 
-/** 6 이면 앞 4개 16비트 묶음(/64), 4 이면 그대로. 앞뒤 공백과 zone id 는 버린다 */
+/** 6 thì 4 cụm 16-bit đầu (/64), 4 thì nguyên vẹn. Bỏ khoảng trắng đầu cuối và zone id */
 function ipv6Prefix64(ip: string): string {
   let addr = ip.split('%')[0];
   // 끝이 점 표기(IPv4)면 16비트 묶음 둘로 바꾼다
@@ -25,7 +25,7 @@ function ipv6Prefix64(ip: string): string {
   return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':');
 }
 
-/** 접속 IP 키. cf-connecting-ip 만 믿는다 (다른 헤더·소켓 주소로 대신하지 않는다). 없거나 IP 가 아니면 null */
+/** Khóa IP truy cập. Chỉ tin cf-connecting-ip (không thay bằng header khác/địa chỉ socket). Không có hoặc không phải IP thì null */
 export function clientIpKey(headers: Headers): string | null {
   const raw = headers.get('cf-connecting-ip')?.trim();
   if (!raw) return null;
@@ -35,17 +35,17 @@ export function clientIpKey(headers: Headers): string | null {
   return null;
 }
 
-/** 다른 사이트에서의 자동 제출을 막는다: Sec-Fetch-Site 가 same-origin 이거나 Origin 이 우리 주소 */
+/** Chặn submit tự động từ site khác: Sec-Fetch-Site là same-origin hoặc Origin là địa chỉ ta */
 export function sameOrigin(headers: Headers, publicOrigin: string): boolean {
   if (headers.get('sec-fetch-site') === 'same-origin') return true;
   const origin = headers.get('origin');
   return origin !== null && origin === publicOrigin;
 }
 
-const KST_MS = 9 * 3600_000;
-const kstDay = (ms: number) => new Date(ms + KST_MS).toISOString().slice(0, 10);
+const VN_MS = 7 * 3600_000;
+const vnDay = (ms: number) => new Date(ms + VN_MS).toISOString().slice(0, 10);
 
-/** 한국 시간 하루 단위 횟수. 메모리에서만 세고 날이 바뀌면 지난 것을 버린다 */
+/** Lượt theo ngày giờ Việt Nam. Chỉ đếm trong bộ nhớ, qua ngày bỏ phần cũ */
 export class DailyCounter {
   private day = '';
   private counts = new Map<string, number>();
@@ -56,7 +56,7 @@ export class DailyCounter {
     this.now = now;
   }
 
-  /** 한도 안이면 세고 true, 이미 한도면 false */
+  /** Trong hạn mức thì đếm và true, hết hạn mức thì false */
   hit(key: string, limit: number): boolean {
     this.roll();
     const n = this.counts.get(key) ?? 0;
@@ -71,7 +71,7 @@ export class DailyCounter {
   }
 
   private roll(): void {
-    const day = kstDay(this.now());
+    const day = vnDay(this.now());
     if (day !== this.day) {
       this.day = day;
       this.counts.clear();
@@ -108,7 +108,7 @@ interface Resolver {
   resolve6(domain: string): Promise<string[]>;
 }
 
-/** MX 가 있으면 true, 없으면 A·AAAA(메일 서버로 쓰는 기본 규칙). Null MX(RFC 7505)와 조회 오류는 false */
+/** Có MX thì true, không thì A/AAAA (quy tắc mặc định của máy chủ mail). Null MX (RFC 7505) và lỗi tra cứu thì false */
 export function makeHasMailDomain(resolver: Resolver): HasMailDomain {
   const ok = async (p: () => Promise<unknown[]>) => {
     try {

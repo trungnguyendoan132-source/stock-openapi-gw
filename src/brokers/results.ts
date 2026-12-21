@@ -1,6 +1,9 @@
 /**
- * 시세 기능 일곱 개와 계좌·주문 조회 여섯 개의 결과 모양 (키움·토스 공통). 키움 함수가 지금 돌려주는 모양이 기준이고,
- * 증권사가 같은 뜻으로 주지 않는 값은 null 이다 (단위와 뜻은 src/guide.ts 가 에이전트에게 알려 주는 것).
+ * Hình thức kết quả của các tính năng /api — hợp đồng công khai agent đọc.
+ * Relay chuyên biệt TTCK Việt Nam một broker (DNSE): mọi giá trị tiền là đồng (VND) nguyên,
+ * giá cổ phiếu là đồng/cổ phần (đã nhân 1000 từ nghìn đồng của DNSE — chỉ số không nhân).
+ * Không có chứng khoán ngoại/ngoại tệ: mọi mã đều VND, không có khái niệm currency.
+ * Giá trị broker không cung cấp thì null (đơn vị và nghĩa là src/guide.ts nói cho agent).
  */
 
 import type { AvailableQuery, ChartPeriod } from '../input.ts';
@@ -9,36 +12,36 @@ import type { AvailableQuery, ChartPeriod } from '../input.ts';
 export interface StockInfoResult {
   code: string;
   name: string | null;
-  /** 현재가 (원) */
+  /** Giá hiện tại (đồng) */
   price: number | null;
-  /** 전일대비 (원, 부호 그대로) */
+  /** Thay đổi so với tham chiếu (đồng, giữ dấu) */
   change: number | null;
-  /** 등락률 (%) */
+  /** % thay đổi */
   changeRate: number | null;
-  /** 거래량 (주) */
+  /** Khối lượng (cổ phần) */
   volume: number | null;
   open: number | null;
   high: number | null;
   low: number | null;
+  /** Giá trần / sàn hôm nay (đồng) */
   upperLimit: number | null;
   lowerLimit: number | null;
+  /** Cao/thấp nhất 52 tuần (đồng) */
   high250: number | null;
   low250: number | null;
-  /** 시가총액 (억원) */
+  /** Vốn hóa (tỷ đồng). DNSE không cung cấp qua API giá — thường null */
   marketCap: number | null;
   per: number | null;
   pbr: number | null;
   eps: number | null;
   roe: number | null;
-  /** 매출액·영업이익·당기순이익 (억원) */
+  /** Doanh thu/lợi nhuận (tỷ đồng). DNSE không cung cấp — null */
   sales: number | null;
   operatingProfit: number | null;
   netIncome: number | null;
-  /** 통화. 달러 종목의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
-/** 검색 결과 한 줄. market 은 "코스피" | "코스닥" | "ETF", 미국 종목은 "NASDAQ" | "NYSE" | "AMEX" | "US" */
+/** Kết quả tìm mã một dòng. market là "HOSE" | "HNX" | "UPCOM" */
 export interface ListedStockResult {
   code: string;
   name: string;
@@ -56,25 +59,22 @@ export interface SearchStocksResult {
 export interface StockProfileResult {
   code: string;
   name: string;
-  /** 시장 이름 (이름을 모르는 시장이면 null) */
+  /** Tên sàn (HOSE/HNX/UPCOM, không biết thì null) */
   market: string | null;
-  /** 종목 상태 (키움: 표시들을 | 로 이은 글자. 같은 뜻의 값이 없는 증권사는 null) */
+  /** Trạng thái mã (niêm yết/tạm ngừng… theo dữ liệu broker. Không có thì null) */
   state: string | null;
-  /** 감리구분 */
   auditInfo: string | null;
-  /** 상장주식수 */
+  /** Số cổ phần niêm yết */
   listedShares: number | null;
-  /** 상장일 YYYYMMDD */
+  /** Ngày niêm yết YYYYMMDD */
   listedDate: string | null;
-  /** 전일종가 (원) */
+  /** Giá đóng cửa hôm trước (đồng) */
   lastPrice: number | null;
-  /** 투자유의 구분 */
+  /** Cảnh báo đầu tư (mã bị đưa vào diện cảnh báo/hạn chế…) */
   orderWarning: string | null;
-  /** 통화. 달러 종목의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
-/** 틱·분 차트 한 줄. time 은 YYYYMMDDHHMMSS (한국 시각) */
+/** Nến intraday một dòng. time là YYYYMMDDHHMMSS (giờ Việt Nam) */
 export interface IntradayChartRow {
   time: string;
   open: number | null;
@@ -84,7 +84,7 @@ export interface IntradayChartRow {
   volume: number | null;
 }
 
-/** 일·주·월·년 차트 한 줄. date 는 YYYYMMDD, amount 는 거래대금 (백만원) */
+/** Nến ngày/tuần một dòng. date là YYYYMMDD, amount là giá trị khớp (triệu đồng, DNSE không cho thì null) */
 export interface DailyChartRow {
   date: string;
   open: number | null;
@@ -95,19 +95,17 @@ export interface DailyChartRow {
   amount: number | null;
 }
 
-/** GET /api/stocks/{code}/chart. rows 는 최신 것부터 */
+/** GET /api/stocks/{code}/chart. rows mới nhất trước. Giá đồng nguyên */
 export interface StockChartResult {
   code: string;
   period: ChartPeriod;
   unit: number | null;
   rows: Array<IntradayChartRow | DailyChartRow>;
-  /** count 를 다 채우지 못하고 쪽수 한도로 멈춤 */
+  /** Không lấy đủ count vì giới hạn trang */
   truncated: boolean;
-  /** 통화. 달러 종목의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
-/** 호가 한 단계 */
+/** Một mức giá dư lệnh */
 export interface OrderbookLevel {
   price: number | null;
   qty: number | null;
@@ -116,35 +114,33 @@ export interface OrderbookLevel {
 /** GET /api/stocks/{code}/orderbook */
 export interface OrderbookResult {
   code: string;
-  /** 호가 시각 HHMMSS */
+  /** Giờ dư lệnh HHMMSS */
   time: string | null;
-  /** 매도호가, 싼 것부터 */
+  /** Dư bán, rẻ trước */
   asks: OrderbookLevel[];
-  /** 매수호가, 비싼 것부터 */
+  /** Dư mua, cao trước */
   bids: OrderbookLevel[];
   totalAskQty: number | null;
   totalBidQty: number | null;
-  /** 통화. 달러 종목의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
-/** GET /api/index/{code} */
+/** GET /api/index/{code}. Chỉ số không nhân 1000 (điểm) */
 export interface IndexInfoResult {
   code: string;
   name: string;
-  /** 지수 */
+  /** Điểm chỉ số */
   price: number | null;
   change: number | null;
-  /** 등락률 (%) */
+  /** % thay đổi */
   changeRate: number | null;
   open: number | null;
   high: number | null;
   low: number | null;
-  /** 거래량 (천주) */
+  /** Khối lượng toàn sàn (cổ phần) */
   volume: number | null;
-  /** 거래대금 (백만원) */
+  /** Giá trị khớp toàn sàn (triệu đồng) */
   amount: number | null;
-  /** 종목 수 */
+  /** Độ rộng: số mã tăng/đứng/giảm */
   rising: number | null;
   unchanged: number | null;
   falling: number | null;
@@ -152,80 +148,71 @@ export interface IndexInfoResult {
   lowerLimit: number | null;
 }
 
-/** GET /api/index/{code}/chart. 주식 차트와 같은 모양에 지수 이름 */
+/** GET /api/index/{code}/chart. Hình thức chart cổ phiếu + tên chỉ số */
 export interface IndexChartResult extends StockChartResult {
   name: string;
 }
 
-// ── 계좌·주문 조회 ─────────────────────────────────────
+// ── Tài khoản·lệnh ─────────────────────────────────────
 
-/** 잔고 합계 (원). profitRate 는 % */
+/** Tổng danh mục (đồng). profitRate là % */
 export interface BalanceTotals {
   purchase: number | null;
   evaluation: number | null;
   profit: number | null;
   profitRate: number | null;
-  /** 추정예탁자산 */
+  /** Tài sản ròng ước tính (tiền + cổ phiếu quy đổi) */
   estimatedAssets: number | null;
 }
 
-/** 보유 종목 한 줄. 금액은 원, profitRate 는 % */
+/** Một mã trong danh mục. Tiền đồng, profitRate là % */
 export interface Holding {
   code: string;
   name: string;
   qty: number | null;
-  /** 매매가능수량 */
+  /** Số bán được ngay (đã qua T+2) */
   sellableQty: number | null;
   avgPrice: number | null;
   price: number | null;
   evalAmount: number | null;
   profit: number | null;
   profitRate: number | null;
-  /** 통화. 달러 값의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
 /** GET /api/balance */
 export interface BalanceResult {
   totals: BalanceTotals;
   holdings: Holding[];
-  /** 쪽수 한도로 일부만 가져옴 */
   truncated: boolean;
-  /** 달러 보유분의 합계 (매입·평가·손익, 달러). 달러 보유분이 없으면 오지 않는다 */
-  usdTotals?: { purchase: number | null; evaluation: number | null; profit: number | null };
 }
 
-/** GET /api/orders/available. 요청 값(code, side, price)에 금액(원)·수량 */
+/** GET /api/orders/available. Tiền (đồng) và số lượng theo request */
 export interface AvailableResult extends AvailableQuery {
   orderableCash: number | null;
   deposit: number | null;
   d2Deposit: number | null;
   orderableQty: number | null;
   withdrawable: number | null;
-  /** 통화. 달러 값의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
-/** 미체결·오늘 체결 한 줄 */
+/** Lệnh chưa khớp/khớp trong ngày một dòng */
 export interface OrderRow {
   orderNo: string;
   code: string;
   name: string | null;
   /** "buy" | "sell" | null */
   side: string | null;
-  /** 증권사의 주문상태 글자 그대로 */
+  /** Trạng thái lệnh nguyên văn của broker (pendingNew/partiallyFilled…) */
   status: string | null;
   orderQty: number | null;
   orderPrice: number | null;
   filledQty: number | null;
   filledPrice: number | null;
   remainingQty: number | null;
-  /** 주문 시각 HHMMSS */
+  /** Giờ đặt HHMMSS */
   time: string | null;
-  /** 정정·취소의 원주문 */
+  /** Lệnh gốc của sửa/hủy (cancel-replace của DNSE) */
   originalOrderNo: string | null;
-  /** 통화. 달러 값의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
 /** GET /api/orders/open, GET /api/orders/filled */
@@ -234,7 +221,7 @@ export interface OrderListResult {
   truncated: boolean;
 }
 
-/** 지난 날짜 체결 한 줄 (키움: 체결 하나, 토스: 체결이 있는 주문 하나) */
+/** Khớp ngày trước một dòng */
 export interface FillRow {
   orderNo: string;
   fillNo: string | null;
@@ -246,24 +233,22 @@ export interface FillRow {
   orderPrice: number | null;
   filledQty: number | null;
   filledPrice: number | null;
-  /** 체결 시각 HHMMSS */
+  /** Giờ khớp HHMMSS */
   time: string | null;
   originalOrderNo: string | null;
   exchange: string | null;
-  /** 통화. 달러 값의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }
 
-/** GET /api/orders/filled?date=YYYYMMDD (오늘이 아닌 날) */
+/** GET /api/orders/filled?date=YYYYMMDD (ngày không phải hôm nay) */
 export interface FillsOnResult {
   date: string;
-  /** 약정금액 (원) */
+  /** Giá trị khớp (đồng) */
   totals: { buyAmount: number | null; sellAmount: number | null; amount: number | null };
   orders: FillRow[];
   truncated: boolean;
 }
 
-/** 주문 상태 (주문 상태와 체결 확인의 공통 말). 키움은 open, partial, filled, notFound 만 쓴다 */
+/** Trạng thái lệnh chung */
 export type OrderStatusWord = 'open' | 'partial' | 'filled' | 'rejected' | 'canceled' | 'replaced' | 'notFound' | 'unknown';
 
 /** GET /api/orders/{orderNo}?code= */
@@ -271,13 +256,11 @@ export interface OrderStatusResult {
   orderNo: string;
   code: string;
   status: OrderStatusWord;
-  /** 증권사의 주문상태 글자 그대로 (토스만. 키움은 이 칸이 없다) */
+  /** Trạng thái nguyên văn của DNSE */
   brokerStatus?: string | null;
   orderQty: number | null;
   filledQty: number | null;
   remainingQty: number | null;
-  /** 체결 수량이 있을 때만 */
+  /** Giá khớp trung bình khi có khối lượng khớp */
   filledPrice: number | null;
-  /** 통화. 달러 값의 답에만 "USD" 가 온다 (없으면 원화) */
-  currency?: string;
 }

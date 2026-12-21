@@ -1,40 +1,40 @@
 /**
- * 사용자·신청·일회용 링크 저장소 (JSON 파일 한 개)
- * - 접속 토큰과 링크 토큰은 해시만 저장한다 (원문은 만들 때 한 번만 반환)
- * - 쓰기는 동기 + 임시 파일 rename 이라 이벤트 루프 안에서 원자적
- * - 단일 프로세스 전제: 중복 검사와 그에 기대는 쓰기는 `await` 없이 한 블록에서 한다
+ * Kho user/đơn đăng ký/link một lần (một file JSON)
+ * - Access token và link token chỉ lưu hash (bản gốc trả về đúng một lần lúc tạo)
+ * - Ghi đồng bộ + rename file tạm nên nguyên tử trong event loop
+ * - Giả định một tiến trình: kiểm tra trùng và ghi dựa vào đó làm trong một block không `await`
  */
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export type Permission = 'info' | 'balance' | 'buy' | 'sell' | 'condition';
-export const PERMISSIONS: readonly Permission[] = ['info', 'balance', 'buy', 'sell', 'condition'];
+export type Permission = 'info' | 'balance' | 'buy' | 'sell';
+export const PERMISSIONS: readonly Permission[] = ['info', 'balance', 'buy', 'sell'];
 
-/** mock = 키움 모의투자, real = 실전 */
+/** mock = mô phỏng, real = thật. DNSE chỉ có real — giữ type cho tương thích store/admin */
 export type Mode = 'mock' | 'real';
 
-/** 사용자 한 명은 증권사 하나만 쓴다. 저장 파일에 없거나 모르는 값이면 kiwoom 으로 읽는다 */
-export type BrokerId = 'kiwoom' | 'toss';
-export const BROKER_IDS: readonly BrokerId[] = ['kiwoom', 'toss'];
+/** Mỗi user chỉ dùng một công ty chứng khoán. Relay chuyên biệt Việt Nam: chỉ có DNSE */
+export type BrokerId = 'dnse';
+export const BROKER_IDS: readonly BrokerId[] = ['dnse'];
 /**
- * 증권사의 짧은 이름 (Broker.shortName 과 같은 값). 메일 제목·보내는 이 이름의 "{짧은 이름} 중계 서버" 에 쓴다:
- * 그 증권사가 이 서버에 없거나 증권사 목록을 받지 않은 곳에서도 사용자·신청자의 증권사로 부른다
+ * Tên ngắn của công ty chứng khoán (cùng giá trị Broker.shortName). Dùng trong tiêu đề email/tên người gửi
+ * "{tên ngắn} relay server": gọi broker của user/người đăng ký kể cả nơi không có danh sách broker
  */
-export const BROKER_SHORT_NAMES: Readonly<Record<BrokerId, string>> = { kiwoom: '키움', toss: '토스' };
+export const BROKER_SHORT_NAMES: Readonly<Record<BrokerId, string>> = { dnse: 'DNSE' };
 
 function readBroker(v: unknown): BrokerId {
-  return BROKER_IDS.find((id) => id === v) ?? 'kiwoom';
+  return BROKER_IDS.find((id) => id === v) ?? 'dnse';
 }
 
-/** approved = 승인됨(아직 키 발급 전) */
+/** approved = đã duyệt (chưa cấp khóa) */
 export type UserStatus = 'approved' | 'active' | 'suspended';
 
 export interface Consent {
   version: string;
   at: string;
-  /** 동의한 고지의 증권사. 새 동의마다 적는다. 없는 기록은 키움 고지에 한 동의다 */
+  /** Công ty chứng khoán của thông báo đã đồng ý. Ghi mỗi lần đồng ý mới */
   broker?: BrokerId;
 }
 
@@ -45,19 +45,19 @@ export interface User {
   broker: BrokerId;
   permissions: Permission[];
   status: UserStatus;
-  /** sha256(접속 토큰). 초대 링크를 열기 전에는 null */
+  /** sha256(access token). null cho tới khi mở link mời */
   tokenHash: string | null;
-  /** 처음 쓴 키움 앱 키의 지문. null 이면 다음 사용 때 묶임 */
+  /** Vân tay API key dùng đầu tiên. null thì ghim ở lần dùng kế */
   keyPin: string | null;
   createdAt: string;
   lastUsedAt: string | null;
-  /** 신청 때 적은 메일 (소문자). 관리 화면에서 만든 사용자는 운영자가 넣기 전까지 null */
+  /** Email ghi lúc đăng ký (chữ thường). User tạo từ màn hình admin thì null tới khi operator nhập */
   email: string | null;
-  /** 동의한 고지 버전과 시각 (신청, 또는 초대·재발급·동의 링크). 없으면 /api 를 쓰지 못한다 */
+  /** Phiên bản thông báo đã đồng ý và thời điểm (đăng ký, hoặc link mời/cấp lại/đồng ý). Không có thì không dùng được /api */
   consent: Consent | null;
 }
 
-/** 저장 파일에서 읽는 사용자 필드. 이 밖의 필드(예전 빌드가 남긴 것)는 읽을 때 버린다 */
+/** Trường user đọc từ file lưu. Trường ngoài danh sách (bản cũ để lại) bị bỏ khi đọc */
 const USER_FIELDS: readonly (keyof User)[] = [
   'id', 'name', 'mode', 'broker', 'permissions', 'status', 'tokenHash', 'keyPin', 'createdAt', 'lastUsedAt', 'email', 'consent',
 ];
@@ -77,7 +77,7 @@ export interface Application {
 }
 
 export type LinkKind = 'confirm' | 'cancel' | 'invite' | 'reissue' | 'consent' | 'stop';
-/** 저장 파일에서 읽는 링크 종류. 이 밖의 종류(예전 빌드가 남긴 것)는 읽을 때 버린다 */
+/** Loại link đọc từ file lưu. Loại ngoài danh sách bị bỏ khi đọc */
 const LINK_KINDS: readonly LinkKind[] = ['confirm', 'cancel', 'invite', 'reissue', 'consent', 'stop'];
 export type LinkSubject = { applicationId: string } | { userId: string };
 
@@ -91,8 +91,6 @@ interface Link {
 
 export interface Meta {
   applyOpen: boolean;
-  /** 토스증권 공개 신청 스위치 (운영자만 바꾼다). 예전 파일에 없으면 닫힘 */
-  tossApplyOpen: boolean;
 }
 
 interface Data {
@@ -139,10 +137,10 @@ function migrate(parsed: Record<string, unknown>): { data: Data; changed: boolea
   let changed = false;
 
   const users = (parsed.users as Record<string, unknown>[]).map((raw) => {
-    // 아는 필드만, 없는 필드는 null (2026-12-10 파일에는 메일·동의가 없다: 그 사용자는 동의 전까지 /api 에서 403)
+    // Chỉ trường đã biết, trường thiếu thì null (user thiếu email/đồng ý thì /api trả 403 tới khi đồng ý)
     const u = Object.fromEntries(USER_FIELDS.map((key) => [key, raw[key] ?? null])) as unknown as User;
     u.broker = readBroker(raw.broker);
-    // 배포된 적 없는 옛 상태(키·계좌가 겹쳐 멈춤)는 정지로 읽는다
+    // Trạng thái cũ chưa từng deploy (dừng do trùng key/tài khoản) đọc thành đình chỉ
     if (raw.status === 'conflict') u.status = 'suspended';
     const keys = Object.keys(raw);
     if (keys.length !== USER_FIELDS.length || USER_FIELDS.some((key) => !keys.includes(key)) || u.status !== raw.status || u.broker !== raw.broker) changed = true;
@@ -150,11 +148,11 @@ function migrate(parsed: Record<string, unknown>): { data: Data; changed: boolea
   });
 
   const saved: Link[] = Array.isArray(parsed.links) ? (parsed.links as Link[]) : [];
-  // 모르는 종류의 링크는 버린다: 그 토큰은 없는 링크처럼 404
+  // Bỏ link loại không biết: token đó 404 như link không tồn tại
   const links = saved.filter((l) => LINK_KINDS.includes(l.kind));
   if (!Array.isArray(parsed.links) || links.length !== saved.length) changed = true;
 
-  // 이전 빌드로 돌아갔다 만든 초대가 있을 수 있어 매번 확인하고, 있을 때만 옮겨 저장한다
+  // Có thể còn lời mời tạo khi chạy build cũ nên kiểm tra mỗi lần, chỉ chuyển và lưu khi có
   if (!Array.isArray(parsed.invites)) {
     changed = true;
   } else if (parsed.invites.length > 0) {
@@ -176,7 +174,6 @@ function migrate(parsed: Record<string, unknown>): { data: Data; changed: boolea
   const m = isRecord(parsed.meta) ? parsed.meta : {};
   const meta: Meta = {
     applyOpen: typeof m.applyOpen === 'boolean' ? m.applyOpen : false,
-    tossApplyOpen: typeof m.tossApplyOpen === 'boolean' ? m.tossApplyOpen : false,
   };
   if (!isRecord(parsed.meta) || JSON.stringify(m) !== JSON.stringify(meta)) changed = true;
 
@@ -192,11 +189,11 @@ export class Store {
     this.file = file;
     this.now = now;
     if (!existsSync(file)) {
-      this.data = { users: [], applications: [], links: [], meta: { applyOpen: false, tossApplyOpen: false } };
+      this.data = { users: [], applications: [], links: [], meta: { applyOpen: false } };
       return;
     }
-    // 읽을 수 없는 파일을 빈 저장소로 덮어쓰면 사용자가 모두 사라진다. 내용은 로그에 남기지 않는다.
-    const unreadable = new Error(`저장 파일을 읽을 수 없습니다: ${file}`);
+    // Ghi đè file không đọc được bằng kho rỗng sẽ làm mất hết user. Không ghi nội dung vào log.
+    const unreadable = new Error(`Không đọc được file lưu: ${file}`);
     let parsed: unknown;
     try {
       parsed = JSON.parse(readFileSync(file, 'utf8'));
@@ -227,7 +224,7 @@ export class Store {
       id: randomUUID(),
       name: input.name,
       mode: input.mode,
-      broker: input.broker ?? 'kiwoom',
+      broker: input.broker ?? 'dnse',
       permissions: [...input.permissions],
       status: 'active',
       tokenHash: null,
@@ -243,13 +240,13 @@ export class Store {
   }
 
   /**
-   * 메일 주소가 바뀌면 그 사용자의 링크를 모두 버린다 (이전 주소로 보낸 링크가 남의 손에서 쓰이지 않게). 저장은 한 번.
-   * 증권사는 여기서 바꾸지 않는다 (switchBroker 만)
+   * Đổi email thì hủy mọi link của user đó (link gửi về địa chỉ cũ không dùng được nữa). Lưu một lần.
+   * Broker không đổi ở đây (chỉ switchBroker)
    */
   updateUser(id: string, patch: UserPatch): User {
     const user = this.getUser(id);
-    if (!user) throw new Error(`no such user: ${id}`);
-    if ('broker' in patch) throw new Error('the broker changes only through switchBroker');
+    if (!user) throw new Error(`không có user: ${id}`);
+    if ('broker' in patch) throw new Error('broker chỉ đổi qua switchBroker');
     if (patch.email !== undefined && patch.email !== user.email) this.dropLinksOf({ userId: id });
     Object.assign(user, patch);
     this.save();
@@ -257,15 +254,15 @@ export class Store {
   }
 
   /**
-   * 사용자의 증권사를 바꾼다 (운영자만, 증권사가 바뀌는 유일한 길). 저장은 한 번.
-   * 접속 토큰·키 묶음·고지 동의를 지우고, 아직 쓰지 않은 키 입력·동의 링크를 버린다 (예전 증권사로 보낸 링크가 새 증권사에 쓰이지 않게).
-   * 정지된 사용자는 정지 그대로, 그 밖에는 승인됨(새 키 입력 전). 권한은 allowed(새 증권사의 권한)에 있는 것만 남긴다.
-   * 같은 증권사로는 바꾸지 않는다 (throw). 주문 기록은 건드리지 않는다
+   * Đổi broker của user (chỉ operator, đường duy nhất đổi broker). Lưu một lần.
+   * Xóa access token, ghim key, đồng ý thông báo; hủy link nhập key/đồng ý chưa dùng.
+   * User bị đình chỉ thì giữ nguyên, còn lại thành approved (trước khi nhập key mới).
+   * Relay chuyên biệt VN chỉ có một broker nên đường này thực tế không dùng — giữ cho tương thích mã nguồn.
    */
   switchBroker(id: string, broker: BrokerId, mode: Mode, allowed: readonly Permission[]): User {
     const user = this.getUser(id);
-    if (!user) throw new Error(`no such user: ${id}`);
-    if (user.broker === broker) throw new Error('same broker');
+    if (!user) throw new Error(`không có user: ${id}`);
+    if (user.broker === broker) throw new Error('cùng broker');
     user.broker = broker;
     user.mode = mode;
     user.permissions = user.permissions.filter((p) => allowed.includes(p));
@@ -286,12 +283,12 @@ export class Store {
     this.save();
   }
 
-  /** 같은 증권사를 쓰는 다른 사용자(상태와 상관없이)에게 이 키 지문이 묶여 있는가. 키 하나는 사용자 한 명에게만 */
+  /** Vân tay key này đã ghim cho user khác cùng broker chưa (bất kể trạng thái). Một key chỉ thuộc một user */
   keyHeldByOther(fingerprint: string, exceptUserId: string, broker: BrokerId): boolean {
     return this.data.users.some((u) => u.id !== exceptUserId && u.broker === broker && u.keyPin === fingerprint);
   }
 
-  // ── 접속 토큰 ────────────────────────────────────────
+  // ── Access token ────────────────────────────────────────
 
   findUserByToken(token: string): User | undefined {
     if (!token) return undefined;
@@ -299,11 +296,11 @@ export class Store {
     return this.data.users.find((u) => u.tokenHash === hash);
   }
 
-  /** 새 접속 토큰 발급 (이전 토큰은 즉시 무효). approved → active. 정지된 사용자는 되살리지 않는다 */
+  /** Cấp access token mới (token cũ vô hiệu ngay). approved → active. Không hồi sinh user bị đình chỉ */
   issueToken(userId: string): string {
     const user = this.getUser(userId);
-    if (!user) throw new Error(`no such user: ${userId}`);
-    if (user.status === 'suspended') throw new Error(`user is ${user.status}`);
+    if (!user) throw new Error(`không có user: ${userId}`);
+    if (user.status === 'suspended') throw new Error(`user đang ở trạng thái ${user.status}`);
     const token = this.setToken(user);
     this.save();
     return token;
@@ -316,11 +313,11 @@ export class Store {
     return token;
   }
 
-  // ── 일회용 링크 ──────────────────────────────────────
+  // ── Link một lần ──────────────────────────────────────
 
   /**
-   * 메일에 넣을 원문을 만든다. commit() 전에는 아무것도 저장하지 않으므로, 발송이 막히거나
-   * 실패해도 받은편지함에 이미 있는 링크는 그대로 산다. 대상은 commit 때 있어야 한다.
+   * Tạo bản gốc để đưa vào email. Trước commit() không lưu gì nên dù gửi bị chặn hay
+   * Thất bại cũng không mất link đã có trong hộp thư. Đối tượng phải tồn tại lúc commit.
    */
   prepareLink(kind: LinkKind, subject: LinkSubject, ttlMs: number): { raw: string; commit(): void } {
     const raw = randomBytes(32).toString('base64url');
@@ -328,7 +325,7 @@ export class Store {
     return {
       raw,
       commit: () => {
-        if (!this.subjectExists(subject)) throw new Error('no such link subject');
+        if (!this.subjectExists(subject)) throw new Error('không có đối tượng của link');
         this.data.links = this.data.links.filter(
           (l) => !(l.usedAt === null && l.kind === kind && sameSubject(l.subject, subject)),
         );
@@ -338,14 +335,14 @@ export class Store {
     };
   }
 
-  /** 운영자 화면에 바로 보여 줄 링크: prepare + commit */
+  /** Link hiển thị ngay trên màn hình operator: prepare + commit */
   createLink(kind: LinkKind, subject: LinkSubject, ttlMs: number): string {
     const prepared = this.prepareLink(kind, subject, ttlMs);
     prepared.commit();
     return prepared.raw;
   }
 
-  /** 소비하지 않고 유효한지만 확인 (메신저 미리보기 GET 대비) */
+  /** Chỉ kiểm tra còn hiệu lực không, không tiêu thụ (phòng GET preview của messenger) */
   peekLink(raw: string): { kind: LinkKind; user?: User; application?: Application } | null {
     const link = this.validLink(raw);
     if (!link) return null;
@@ -358,14 +355,14 @@ export class Store {
     return application ? { kind: link.kind, application } : null;
   }
 
-  /** 쓰였거나 만료됐더라도 저장된 링크 기록이 있는지 (읽기만 함) */
+  /** Có bản ghi link đã lưu không kể cả đã dùng/hết hạn (chỉ đọc) */
   hasLink(raw: string): boolean {
     if (!raw) return false;
     const hash = sha256(raw);
     return this.data.links.some((l) => l.hash === hash);
   }
 
-  /** 링크를 한 번만 쓴다. 이미 썼거나 만료됐거나 종류가 다르면 false (소비하지 않음) */
+  /** Dùng link đúng một lần. Đã dùng/hết hạn/sai loại thì false (không tiêu thụ) */
   useLink(raw: string, kind: LinkKind): boolean {
     const link = this.validLink(raw, kind);
     if (!link || !this.subjectExists(link.subject)) return false;
@@ -375,9 +372,9 @@ export class Store {
   }
 
   /**
-   * 키 입력 링크(초대·재발급)를 한 동기 블록에서 쓰고 저장은 한 번: 링크 사용, 새 접속 토큰, 동의 기록.
-   * 새 토큰 원문을 돌려준다. 링크가 유효하지 않거나 사용자가 정지됐으면 null (아무것도 바꾸지 않음).
-   * 저장이 실패하면 메모리도 되돌리고 던진다: 보여 주지도 못한 새 토큰이 메모리에만 남아 지금 통합 키를 끊지 않게.
+   * Dùng link nhập key (mời/cấp lại) trong một block đồng bộ, lưu một lần: dùng link, access token mới, ghi đồng ý.
+   * Trả về token gốc mới. Link không hợp lệ hay user bị đình chỉ thì null (không đổi gì).
+   * Lưu thất bại thì rollback cả bộ nhớ rồi ném: token mới chưa kịp hiển thị không nằm chỉ trong bộ nhớ làm đứt combined key hiện tại.
    */
   redeemLink(raw: string, kind: 'invite' | 'reissue', consent: Consent): string | null {
     const link = this.validLink(raw, kind);
@@ -416,9 +413,9 @@ export class Store {
     this.data.links = this.data.links.filter((l) => !sameSubject(l.subject, subject));
   }
 
-  // ── 초대 (옛 /invite/:code 호환 래퍼) ─────────────────
+  // ── Mời (wrapper tương thích /invite/:code cũ) ─────────────────
 
-  /** 초대 코드 원문을 반환 (저장은 해시만) */
+  /** Trả về mã mời gốc (lưu chỉ hash) */
   createInvite(userId: string, ttlMs: number = DAY_MS): string {
     return this.createLink('invite', { userId }, ttlMs);
   }
@@ -428,7 +425,7 @@ export class Store {
     return found?.kind === 'invite' && found.user ? { user: found.user } : null;
   }
 
-  /** 초대를 소비하고 새 접속 토큰을 발급. 이전 토큰은 즉시 무효. 정지된 사용자의 초대는 쓰지 않고 거절 */
+  /** Tiêu thụ lời mời và cấp access token mới. Token cũ vô hiệu ngay. Lời mời của user bị đình chỉ bị từ chối */
   redeemInvite(code: string): { user: User; token: string } | null {
     const link = this.validLink(code, 'invite');
     const user = link && 'userId' in link.subject ? this.getUser(link.subject.userId) : undefined;
@@ -440,7 +437,7 @@ export class Store {
     return { user, token };
   }
 
-  // ── 신청 ─────────────────────────────────────────────
+  // ── Đơn đăng ký ─────────────────────────────────────────────
 
   listApplications(): Application[] {
     return this.data.applications;
@@ -452,18 +449,18 @@ export class Store {
   }
 
   /**
-   * 메일 확인 전 신청을 새로 만든다. 같은 메일의 확인 전 신청은 바꿔 놓는다.
-   * id 를 주면 그 id 로 만든다 (메일에 넣을 링크를 먼저 준비한 호출자용).
-   * 이미 확인된(대기 중) 신청이나 사용자가 그 메일을 쓰고 있으면 throw.
+   * Tạo đơn đăng ký chưa xác nhận email. Đơn chưa xác nhận cùng email thì thay thế.
+   * Cho id thì tạo với id đó (cho caller đã chuẩn bị link đưa vào email trước).
+   * Email đã có đơn đang chờ hoặc user đang dùng thì throw.
    */
   upsertApplication(input: ApplicationInput, id?: string): Application {
     const email = normalizeEmail(input.email);
-    if (this.data.users.some((u) => u.email === email)) throw new Error('email already has an account');
+    if (this.data.users.some((u) => u.email === email)) throw new Error('email đã có tài khoản');
     const existing = this.data.applications.find((a) => a.email === email);
-    if (existing && existing.state !== 'unconfirmed') throw new Error('email already has a pending application');
+    if (existing && existing.state !== 'unconfirmed') throw new Error('email đã có đơn đang chờ');
 
     const appId = id ?? randomUUID();
-    if (this.data.applications.some((a) => a.id === appId && a !== existing)) throw new Error('application id taken');
+    if (this.data.applications.some((a) => a.id === appId && a !== existing)) throw new Error('id đơn đã được dùng');
 
     if (existing) {
       this.data.applications = this.data.applications.filter((a) => a !== existing);
@@ -474,7 +471,7 @@ export class Store {
       email,
       name: input.name,
       mode: input.mode,
-      broker: input.broker ?? 'kiwoom',
+      broker: input.broker ?? 'dnse',
       permissions: [...input.permissions],
       reason: input.reason,
       consent: { ...input.consent },
@@ -489,7 +486,7 @@ export class Store {
 
   confirmApplication(id: string): void {
     const application = this.data.applications.find((a) => a.id === id);
-    if (!application) throw new Error(`no such application: ${id}`);
+    if (!application) throw new Error(`không có đơn: ${id}`);
     if (application.state === 'unconfirmed') {
       application.state = 'pending';
       application.confirmedAt = new Date(this.now()).toISOString();
@@ -497,13 +494,13 @@ export class Store {
     }
   }
 
-  /** 승인: 사용자(approved)를 만들고 신청은 지운다. 동의는 그대로 옮긴다 */
+  /** Duyệt: tạo user (approved) và xóa đơn. Chuyển nguyên đồng ý */
   approveApplication(id: string, mode: Mode, permissions: Permission[]): User {
     const application = this.data.applications.find((a) => a.id === id);
-    if (!application) throw new Error(`no such application: ${id}`);
-    // 메일 확인 전 신청을 승인하면 메일 소유 증명을 건너뛰게 된다
-    if (application.state !== 'pending') throw new Error('application is not confirmed');
-    if (this.data.users.some((u) => u.email === application.email)) throw new Error('email already has an account');
+    if (!application) throw new Error(`không có đơn: ${id}`);
+    // Duyệt đơn chưa xác nhận email là bỏ qua chứng minh sở hữu email
+    if (application.state !== 'pending') throw new Error('đơn chưa xác nhận');
+    if (this.data.users.some((u) => u.email === application.email)) throw new Error('email đã có tài khoản');
 
     const user: User = {
       id: randomUUID(),
@@ -535,7 +532,7 @@ export class Store {
     this.dropLinksOf({ applicationId: id });
   }
 
-  // ── 설정과 정리 ──────────────────────────────────────
+  // ── Cài đặt và dọn dẹp ──────────────────────────────────────
 
   meta(): Meta {
     return { ...this.data.meta };
@@ -547,8 +544,8 @@ export class Store {
   }
 
   /**
-   * 확인 전 신청은 24시간, 확인 뒤 대기 신청은 30일이 지나면 지운다. 사용·만료된 링크는 7일 뒤 지운다.
-   * 자동 거절된(대기 중이던) 신청을 돌려줘 호출자가 메일을 보낼 수 있게 한다.
+   * Đơn chưa xác nhận quá 24 giờ, đơn chờ đã xác nhận quá 30 ngày thì xóa. Link đã dùng/hết hạn xóa sau 7 ngày.
+   * Trả về các đơn bị tự động từ chối (đang chờ) để caller gửi email được.
    */
   purgeExpired(): Application[] {
     const now = this.now();
@@ -567,7 +564,7 @@ export class Store {
     return rejected;
   }
 
-  /** 사용·만료된 지 7일 지난 링크를 버린다. 바뀐 게 있으면 true */
+  /** Bỏ link đã dùng/hết hạn quá 7 ngày. Có thay đổi thì true */
   private pruneLinks(): boolean {
     const cutoff = this.now() - USED_LINK_KEEP_MS;
     const kept = this.data.links.filter((l) => (l.usedAt ?? l.expiresAt) > cutoff);
@@ -580,7 +577,7 @@ export class Store {
     this.pruneLinks();
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
-    // `invites: []` 는 배포 실패로 이전 빌드로 되돌아갔을 때 그 빌드의 save() 가 죽지 않게 남겨 둔다
+    // `invites: []` giữ lại để khi rollback về build cũ (deploy lỗi) save() của build đó không chết
     writeFileSync(tmp, JSON.stringify({ ...this.data, invites: [] }, null, 2), { mode: 0o600 });
     renameSync(tmp, this.file);
   }
