@@ -75,6 +75,13 @@ export function positionSize(input: SizeInput): PositionSize {
     // không thể xảy ra theo toán nhưng phòng hờ
     notes.push('khối lượng sau tròn lô là 0 — kiểm tra lại input');
   }
+  // Chất lượng R:R — kinh nghiệm chung của trader chuyên nghiệp: dưới 1.5 thì thắng không đủ bù thua
+  if (target !== null && target !== undefined && target > entry) {
+    const rr = (target - entry) / riskPerShare;
+    if (rr < 1) notes.push(`R:R chỉ ${rr.toFixed(2)} — lời tiềm năng ÍT HƠN lỗ tiềm ẩn: về toán học kèo này không đáng vào dù đúng 60% vẫn lỗ dài hạn`);
+    else if (rr < 1.5) notes.push(`R:R ${rr.toFixed(2)} thấp hơn ngưỡng 1.5 tối thiểu thường dùng — nới target xa hơn, siết stop gần hơn, hoặc bỏ kèo nếu không đạt`);
+    else if (rr >= 3) notes.push(`R:R ${rr.toFixed(1)} rất đẹp trên giấy — kiểm chứng target có thực tế không (kháng cự gần nhất ở đâu?) vì target xa viển vông làm R:R ảo`);
+  }
   const pct = (riskPerShare / entry) * 100;
   if (pct < 1) notes.push(`stop chỉ cách entry ${pct.toFixed(2)}% — quá sát so với biên lắc thường ngày của cổ phiếu VN (thường 1.5–3%), dễ bị quét stop bởi nhiễu`);
   if (pct > 15) notes.push(`stop cách entry ${pct.toFixed(1)}% — rất xa; rủi ro mỗi cổ lớn nên size nhỏ, kiểm tra lại mức stop có thực sự là điểm vô hiệu luận điểm không`);

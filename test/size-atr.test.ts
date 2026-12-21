@@ -92,3 +92,25 @@ test('stopAtr: chuỗi nến quá ngắn thì 422 khuyên nhập stop thủ côn
   assert.equal(r.status, 422);
   assert.match((await r.json() as { error: string }).error, /nhập stop thủ công/);
 });
+
+test('R:R dưới 1 bị cảnh báo không đáng vào, dưới 1.5 khuyên xem lại', async () => {
+  const { positionSize } = await import('../src/analyze/sizing.ts');
+  // entry 25000, stop 24000 (risk 1000đ/cp), target 25500 (lời 500đ/cp) → R:R 0.5
+  const bad = positionSize({ entry: 25000, stop: 24000, riskBudget: 5_000_000, target: 25500 });
+  assert.ok(bad.notes.some((n) => n.includes('R:R chỉ 0.50') && n.includes('không đáng vào')), JSON.stringify(bad.notes));
+  // target 26000 → R:R 1.0 biên giới — cũng không đáng
+  const borderline = positionSize({ entry: 25000, stop: 24000, riskBudget: 5_000_000, target: 26000 });
+  assert.ok(borderline.notes.some((n) => n.includes('không đáng vào') || n.includes('tối thiểu')));
+  // target 26200 → R:R 1.2 → cảnh báo thấp hơn 1.5
+  const low = positionSize({ entry: 25000, stop: 24000, riskBudget: 5_000_000, target: 26200 });
+  assert.ok(low.notes.some((n) => n.includes('1.5') && n.includes('tối thiểu')), JSON.stringify(low.notes));
+  // target 28000 → R:R 3 → nhắc kiểm chứng target
+  const high = positionSize({ entry: 25000, stop: 24000, riskBudget: 5_000_000, target: 28000 });
+  assert.ok(high.notes.some((n) => n.includes('R:R 3.0') && n.includes('kiểm chứng')), JSON.stringify(high.notes));
+  // R:R 2 vừa đẹp → không cảnh báo nào về R:R
+  const good = positionSize({ entry: 25000, stop: 24000, riskBudget: 5_000_000, target: 27000 });
+  assert.ok(!good.notes.some((n) => n.includes('R:R')), 'R:R 2.0 đạt chuẩn thì im lặng');
+  // không target → không có ý kiến R:R
+  const noTarget = positionSize({ entry: 25000, stop: 24000, riskBudget: 5_000_000 });
+  assert.ok(!noTarget.notes.some((n) => n.includes('R:R')));
+});
