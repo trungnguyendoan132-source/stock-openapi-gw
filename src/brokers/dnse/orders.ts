@@ -74,15 +74,28 @@ export function tickStep(exchange: string, price: number): number {
   return 100;
 }
 
+/**
+ * Chứng quyền có bảo đảm (covered warrant): C + mã cơ sở 3 ký tự + 4 chữ số (CHPG2501…).
+ * Chứng quyền niêm yết trên HOSE, bước giá 10đ cho mọi mức giá (không theo 3 vùng của cổ phiếu),
+ * và không nằm trong danh mục cổ phiếu nhúng nên phải nhận diện bằng hình thức mã.
+ */
+export const COVERED_WARRANT_RE = /^C[A-Z]{3}\d{4}$/;
+
+export function isCoveredWarrant(code: string): boolean {
+  return COVERED_WARRANT_RE.test(code);
+}
+
 /** Thông điệp lỗi bước giá — null khi hợp lệ hoặc không biết sàn */
 export function tickViolation(code: string, price: number): string | null {
   const listed = searchListing(code);
-  if (!listed) return null;
-  const step = tickStep(listed.exchange, price);
+  // Chứng quyền: HOSE, bước 10đ phẳng. Mã lạ khác thì bỏ qua — DNSE kiểm cuối
+  const step = isCoveredWarrant(code) ? 10 : listed ? tickStep(listed.exchange, price) : null;
+  if (step === null) return null;
   if (price % step === 0) return null;
   const lo = Math.floor(price / step) * step;
   const hi = lo + step;
-  return `Giá ${price.toLocaleString('vi-VN')}đ không chẵn bước giá ${step}đ của sàn ${listed.exchange} — giá hợp lệ gần nhất: ${lo.toLocaleString('vi-VN')}đ hoặc ${hi.toLocaleString('vi-VN')}đ. Không gửi lệnh.`;
+  const exchange = isCoveredWarrant(code) ? 'HOSE (chứng quyền)' : listed!.exchange;
+  return `Giá ${price.toLocaleString('vi-VN')}đ không chẵn bước giá ${step}đ của sàn ${exchange} — giá hợp lệ gần nhất: ${lo.toLocaleString('vi-VN')}đ hoặc ${hi.toLocaleString('vi-VN')}đ. Không gửi lệnh.`;
 }
 
 /**
@@ -124,9 +137,31 @@ export function makeLoanPackagePicker(ctx: Ctx, cache: Map<string, number | null
  * Kiểm tra lệnh sớm cho bước xem trước (Ops.validateOrder): quy tắc sàn/lô, bước giá, biên trần/sàn.
  * Trả biên đọc được từ secdef để xem trước hiển thị; secdef lỗi thì null — không chặn xem trước vì lỗi mạng.
  */
-export async function validateDnseOrder(ctx: Ctx, _side: 'buy' | 'sell', order: OrderInput): Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null> {
+/** Vị thế bán được của mã (positions, best-effort). Lỗi mạng thì null — không chặn xem trước */
+async function sellableOf(ctx: Ctx, symbol: string): Promise<number | null> {
+  try {
+    const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
+    const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, { method: 'GET', path: `/accounts/${acc}/positions`, query: { marketType: MARKET } });
+    const list = Array.isArray((r as Record<string, unknown>)?.positions) ? ((r as Record<string, unknown>).positions as unknown[]) : Array.isArray(r) ? (r as unknown[]) : [];
+    for (const raw of list) {
+      const row = asRow(raw);
+      if ((str(row.symbol) ?? '').toUpperCase() === symbol) return numOf(row, 'tradeQuantity', 'sellableQuantity', 'availableQuantity');
+    }
+    return 0; // mã không có trong vị thế — không có gì để bán
+  } catch {
+    return null;
+  }
+}
+
+export async function validateDnseOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput): Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
+  if (side === 'sell') {
+    const sellable = await sellableOf(ctx, order.code);
+    if (sellable !== null && order.qty > sellable) {
+      throw new InputError(`Bán ${order.qty} cp ${order.code} nhưng chỉ có ${sellable} cp bán được ngay — phần còn lại có thể đang chờ về (T+2) hoặc đang treo bán. Giảm qty xuống tối đa ${sellable}. Không gửi lệnh.`);
+    }
+  }
   let band: { ceiling: number | null; floor: number | null; reference: number | null } | null = null;
   if (order.type === 'limit' && isPrice(order.price)) {
     band = await priceBand(ctx, order.code);

@@ -197,6 +197,9 @@ export async function placeOrder<C>(
     // Kiểm tra sớm ở xem trước (nếu broker hỗ trợ): lỗi rõ ràng (sàn/bước giá/biên) là 400 ngay,
     // agent sửa trước khi hỏi user thay vì sau khi user đã duyệt
     const limits = port.ops.validateOrder ? await port.ops.validateOrder(ctx, side, order) : null;
+    // Ước giá trị lệnh trước phí: lệnh giá thì qty × price; lệnh không giá thì qty × tham chiếu (giá khớp thật lệch)
+    const basePrice = order.price ?? limits?.reference ?? null;
+    const estimatedValue = basePrice !== null ? order.qty * basePrice : null;
     return {
       status: 200 as const,
       body: {
@@ -204,6 +207,7 @@ export async function placeOrder<C>(
         order: summary,
         typeName: ORDER_TYPE_INFO[order.type].name,
         message: previewMessage(port),
+        ...(estimatedValue !== null ? { estimatedValue } : {}),
         ...(limits ? { limits } : {}),
         sessionNote,
         ...brokerOf(port),

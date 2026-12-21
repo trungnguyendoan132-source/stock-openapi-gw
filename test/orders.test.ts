@@ -189,6 +189,34 @@ test('lỗi validation bị 400 ngay từ bước xem trước (không cần con
   assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0);
 });
 
+test('bán quá số lượng bán được bị 400 ngay xem trước, trong sức bán thì qua', async () => {
+  const { post, fake } = setup();
+  // fixture pipeline: HPG tradeQuantity = 100 (bán được 100)
+  const r = await post('/api/orders/sell', { code: 'HPG', qty: 150, type: 'limit', price: 25500 });
+  assert.equal(r.status, 400, 'bán 150 khi chỉ bán được 100');
+  const body: any = await r.json();
+  assert.match(body.error, /100 cp bán được/);
+  assert.match(body.error, /T\+2/);
+  assert.equal(fake.apiCalls().filter((c) => c.body.symbol).length, 0, 'không gì tới DNSE');
+  // trong sức bán thì xem trước bình thường
+  const ok = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 25500 });
+  assert.equal(ok.status, 200, JSON.stringify(await ok.json()));
+});
+
+test('bán mã không có trong vị thế: sellable 0, mọi qty đều bị chặn', async () => {
+  const { post } = setup();
+  const r = await post('/api/orders/sell', { code: 'VNM', qty: 100, type: 'limit', price: 60000 });
+  assert.equal(r.status, 400);
+  assert.match((await r.json() as { error: string }).error, /0 cp bán được/);
+});
+
+test('positions lỗi mạng thì xem trước bán vẫn qua (best-effort, DNSE kiểm cuối)', async () => {
+  const { post, fake } = setup();
+  fake.reply('**/positions**', { status: 500, body: {} });
+  const r = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 25500 });
+  assert.equal(r.status, 200, 'lỗi positions không chặn xem trước: ' + JSON.stringify(await r.json()));
+});
+
 test('xem trước lệnh hợp lệ mang limits (trần/sàn/tham chiếu) cho agent tham khảo', async () => {
   const { post } = setup();
   const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });

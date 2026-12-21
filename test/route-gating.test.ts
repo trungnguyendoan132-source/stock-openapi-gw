@@ -15,7 +15,7 @@ import type { Ops } from '../src/brokers/ops.ts';
 import type { Broker, Brokers } from '../src/brokers/types.ts';
 import { OrderLog } from '../src/audit.ts';
 import { createApp } from '../src/app.ts';
-import { bearer, currentConsent, dnseOnly, FAKE_API_KEY, FakeDnse, fakeDnseDeps } from './helpers.ts';
+import { bearer, currentConsent, dnseOnly, FAKE_ACCOUNT, FAKE_API_KEY, FakeDnse, fakeDnseDeps } from './helpers.ts';
 
 interface Req {
   path: string;
@@ -189,6 +189,8 @@ test('mọi route POST đều đánh dấu order hoặc read, và không route r
 
 test('mọi route loại lệnh trả preview khi không confirm: không gửi không ghi', async () => {
   const { send, fake, orderLog } = setup((k) => k);
+  // Preview bán kiểm sellable qua positions: cần fixture HPG bán được đủ 100
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/positions`, { body: { positions: [{ symbol: 'HPG', accumulateQuantity: 100, tradeQuantity: 100, openQuantity: 0 }] } });
   const orders = TABLE.filter((row) => row.kind === 'order');
   assert.equal(orders.length, 4, 'buy, sell, cancel, modify');
   for (const row of orders) {

@@ -11,7 +11,7 @@ import { signalHistory } from '../src/analyze/backtest.ts';
 import { sessionContext, orderSessionNote } from '../src/analyze/session.ts';
 import { positionSize, SizeInputError } from '../src/analyze/sizing.ts';
 import { resampleWeekly, analyzeStock, scanPortfolio } from '../src/analyze/index.ts';
-import { tickStep, tickViolation, orderTypeViolation } from '../src/brokers/dnse/orders.ts';
+import { tickStep, tickViolation, orderTypeViolation, isCoveredWarrant } from '../src/brokers/dnse/orders.ts';
 import { scoreStock } from '../src/analyze/signals.ts';
 import type { Bar } from '../src/analyze/indicators.ts';
 
@@ -238,6 +238,22 @@ test('tickViolation: HPG (HOSE) giá lẻ bước 50 thì lỗi kèm giá gợi 
   assert.equal(tickViolation('HPG', 9110), null, 'dưới 10k: bước 10, 9110 chia hết 10');
   assert.notEqual(tickViolation('HPG', 9103), null, 'dưới 10k: 9103 lẻ bước 10');
   assert.equal(tickViolation('MÃKHÔNGCÓ', 12345), null, 'mã lạ không kiểm — DNSE kiểm cuối');
+});
+
+test('chứng quyền: nhận diện bằng hình thức mã, bước giá 10đ phẳng', () => {
+  assert.ok(isCoveredWarrant('CHPG2501'));
+  assert.ok(isCoveredWarrant('CVNM2512'));
+  assert.ok(!isCoveredWarrant('HPG'), 'cổ phiếu thường không phải CW');
+  assert.ok(!isCoveredWarrant('FUEVFVND'), 'ETF không phải CW');
+  assert.ok(!isCoveredWarrant('C4G1222'), 'mã có số xen giữa không phải CW');
+  // CW không có trong danh mục nhúng nhưng vẫn kiểm được bước giá 10đ phẳng
+  const v = tickViolation('CHPG2501', 1555);
+  assert.ok(v !== null, '1555 lẻ bước 10đ');
+  assert.ok(v!.includes('chứng quyền'), v!);
+  assert.equal(tickViolation('CHPG2501', 1550), null, '1550 chẵn 10đ — hợp lệ');
+  // CW giá cao vẫn bước 10đ, không theo vùng 50/100 của cổ phiếu HOSE
+  assert.equal(tickViolation('CHPG2501', 52150), null, 'CW giá cao vẫn 10đ: 52150 chẵn 10');
+  assert.notEqual(tickViolation('CHPG2501', 52155), null, '52155 lẻ bước 10 dù giá > 50k');
 });
 
 test('orderTypeViolation: UPCOM chỉ nhận LO', () => {

@@ -232,7 +232,9 @@ Loại lệnh (type):
 
 Xem trước lệnh trả "message" mô tả — hiện nguyên văn cho user xin duyệt. Cùng một lệnh gửi lại trong 10 giây bị 409 chặn (không tới DNSE).
 Xem trước cũng kiểm lệnh sớm: lỗi sàn/bước giá/biên trần-sàn là 400 ngay ở xem trước (không phải đợi confirm) — sửa lệnh rồi mới hỏi user.
+Lệnh BÁN còn kiểm số lượng bán được ngay (tradeQuantity): bán quá số cổ đã về là 400 kèm số bán được thật — phần chưa bán được thường là cổ chờ về T+2 hoặc đang treo bán.
 Trường "limits" trong xem trước: {ceiling, floor, reference} — giá trần/sàn/tham chiếu hôm nay của mã (đồng). Dùng giải thích cho user lệnh đặt còn bao nhiêu dư địa, đặc biệt lệnh thị giá có thể khớp tới trần/sàn.
+Trường "estimatedValue": ước giá trị lệnh trước phí (đồng) — lệnh giá thì qty × price, lệnh không giá thì qty × giá tham chiếu (giá khớp thật lệch). Luôn nói con số này khi xin user duyệt.
 Gửi --confirm xong server chờ khớp tối đa --wait giây (mặc định 20, 0~45) rồi đáp kèm "fill". Khớp hết thì đáp ngay.
 Đây chỉ là chờ trong một request — KHÔNG phải thông báo đẩy. Ngoài ra không có cơ chế realtime.
 
