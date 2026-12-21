@@ -280,6 +280,27 @@ test('GET /api/analyze/market: regime uptrend cho VNINDEX tăng đều', async (
   assert.ok((body.indicators as Record<string, unknown>).sma20 !== null);
 });
 
+test('GET /api/analyze/portfolio: stop tham chiếu theo ATR + hỗ trợ cho từng vị thế', async () => {
+  const { get, fake } = setup();
+  fake.stub('/accounts', { body: vnAccounts() });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/balances`, { body: { stock: { totalCash: 10_000_000, availableCash: 10_000_000 } } });
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/positions`, {
+    body: { positions: [{ symbol: 'HPG', accumulateQuantity: 1000, tradeQuantity: 1000, costPrice: 24000, marketPrice: 25000 }] },
+  });
+  fake.stub('/price/ohlc', { body: udf(Array.from({ length: 150 }, (_, i) => 20 + i * 0.1)) });
+  const r = await get('/api/analyze/portfolio');
+  assert.equal(r.status, 200);
+  const body = await r.json() as Record<string, unknown>;
+  const pos = (body.positions as Array<Record<string, unknown>>)[0];
+  assert.equal(typeof pos.suggestedStop, 'number', 'stop tham chiếu có mặt: ' + JSON.stringify(pos));
+  // stop theo cấu trúc luôn dưới giá hiện tại (giá − 2×ATR) và khoảng cách vài %
+  const stop = pos.suggestedStop as number;
+  const dist = pos.stopDistancePct as number;
+  assert.ok(dist > 0.5 && dist < 30, `khoảng cách stop hợp lý cho biên lắc thường: ${dist}%`);
+  assert.ok(stop % 50 === 0 || stop % 10 === 0, `tròn theo bước giá sàn: ${stop}`);
+  assert.equal(typeof pos.support, 'number');
+});
+
 test('GET /api/analyze/portfolio: cờ tập trung và score từng vị thế', async () => {
   const { get, fake } = setup();
   fake.stub('/accounts', { body: vnAccounts() });
@@ -351,6 +372,40 @@ test('scanPortfolio: full margin và danh mục một mã là cờ cấp danh m�
   assert.ok(scan.portfolioFlags.some((f) => f.includes('một mã')));
   assert.ok(scan.portfolioFlags.some((f) => f.includes('tiền mặt')), 'tiền mặt ~4% tài sản');
   assert.deepEqual(scan.positionsWithoutData, ['HPG']);
+});
+
+test('scanPortfolio: cờ thủng hỗ trợ khi giá hiện tại dưới support 60 phiên', () => {
+  const balance = {
+    totals: { purchase: 25_000_000, evaluation: 25_000_000, profit: 0, profitRate: 0, estimatedAssets: 26_000_000, debt: null, cash: null },
+    holdings: [{ code: 'HPG', name: 'Hòa Phát', qty: 1000, sellableQty: 1000, awaitingQty: 0, avgPrice: 25000, breakEvenPrice: 25150, price: 25000, evalAmount: 25_000_000, profit: 0, profitRate: 0 }],
+    warnings: [],
+    truncated: false,
+  };
+  const analysis = analyzeStock('HPG', {
+    code: 'HPG', period: 'day' as const, unit: null, truncated: false,
+    rows: series(80, (i) => (i < 70 ? 25000 : 25000 - (i - 69) * 800)).map((b, i) => ({
+      date: `2026${String(1000 + i)}`, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, amount: null,
+    })).reverse(),
+  }, null);
+  assert.ok(analysis, 'đủ nến phân tích được');
+  const scan = scanPortfolio(balance, new Map([['HPG', analysis]]));
+  const pos = scan.positions[0];
+  // chuỗi giảm mạnh 10 phiên cuối → giá hiện tại dưới hỗ trợ hình thành 70 phiên đầu
+  assert.ok(pos.flags.some((f) => f.includes('thủng hỗ trợ')), 'cờ thủng hỗ trợ: ' + JSON.stringify(pos.flags));
+  assert.ok(pos.suggestedStop !== null, 'stop tham chiếu vẫn có khi mã giảm');
+});
+
+test('scanPortfolio: không có analysis thì stop null chứ không vỡ', () => {
+  const balance = {
+    totals: { purchase: 25_000_000, evaluation: 25_000_000, profit: 0, profitRate: 0, estimatedAssets: 26_000_000, debt: null, cash: null },
+    holdings: [{ code: 'HPG', name: 'Hòa Phát', qty: 1000, sellableQty: 1000, awaitingQty: 0, avgPrice: 25000, breakEvenPrice: 25150, price: 25000, evalAmount: 25_000_000, profit: 0, profitRate: 0 }],
+    warnings: [],
+    truncated: false,
+  };
+  const scan = scanPortfolio(balance, new Map());
+  assert.equal(scan.positions[0].suggestedStop, null);
+  assert.equal(scan.positions[0].stopDistancePct, null);
+  assert.equal(scan.positions[0].support, null);
 });
 
 // chống unused warnings cho fixture nhập thêm

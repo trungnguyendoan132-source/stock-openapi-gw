@@ -16,6 +16,8 @@ import { analyzeDepth, type DepthAnalysis, type DepthInput } from './depth.ts';
 import { relativeStrength, type RelativeStrength } from './relative.ts';
 import { volumeProfile, type VolumeProfile } from './volume-profile.ts';
 import { sessionContext, type LiveSessionInput, type SessionContext } from './session.ts';
+import { tickStep } from '../brokers/dnse/orders.ts';
+import { searchListing } from '../brokers/dnse/listing.ts';
 
 export type { SignalLabel, StockSignal };
 export { scoreStock };
@@ -86,6 +88,22 @@ function weeklyTrendOf(dated: Array<{ date: string; bar: Bar }>): { state: 'tăn
   if (s10 > s20) return { state: 'tăng', detail: `MA10 tuần trên MA20 tuần, ${above} — xu hướng tuần tăng` };
   if (s10 < s20) return { state: 'giảm', detail: `MA10 tuần dưới MA20 tuần, ${above} — xu hướng tuần giảm` };
   return { state: 'chuyển pha', detail: `MA10/MA20 tuần ngang nhau, ${above}` };
+}
+
+/**
+ * Thủng hỗ trợ: close mới nhất xuống DƯỚI đáy thấp nhất của 60 phiên TRƯỚC ĐÓ
+ * (không tính nến hiện tại — tính cả nó thì close không bao giờ dưới được vì low ≤ close).
+ * Đây là gãy cấu trúc kỹ thuật thật: toàn bộ người mua 60 phiên qua đang lỗ.
+ */
+function breakdownFlag(bars: readonly Bar[], price: number): string[] {
+  if (bars.length < 21) return [];
+  const prior = bars.slice(-61, -1); // 60 phiên trước nến cuối
+  if (prior.length < 20) return [];
+  const floor = Math.min(...prior.map((b) => b.low));
+  if (price < floor) {
+    return [`giá ${Math.round(price).toLocaleString('vi-VN')}đ đã thủng hỗ trợ 60 phiên ${Math.round(floor).toLocaleString('vi-VN')}đ — gãy cấu trúc kỹ thuật: toàn bộ người mua 60 phiên qua đang lỗ, áp lực bán cắt lỗ có thể còn tiếp`];
+  }
+  return [];
 }
 
 const round1 = (n: number | null) => (n === null ? null : Math.round(n * 10) / 10);
@@ -277,7 +295,7 @@ export function analyzeStock(
     score: result.signal.score,
     label: result.signal.label,
     components: result.signal.components,
-    riskFlags: [...(info?.tradingRestrictions ?? []), ...result.signal.riskFlags, ...liquidityFlags],
+    riskFlags: [...(info?.tradingRestrictions ?? []), ...result.signal.riskFlags, ...liquidityFlags, ...breakdownFlag(result.bars, price)],
     dataNotes: [...result.signal.dataNotes, ...extraNotes],
     indicators: {
       sma20: round1(sma(closes, 20)),
@@ -473,6 +491,13 @@ export interface PortfolioPositionScan {
   /** Điểm tín hiệu kỹ thuật nếu đủ dữ liệu nến */
   score: number | null;
   label: SignalLabel | null;
+  /** Stop tham chiếu = giá hiện tại − 2×ATR14, tròn XUỐNG theo bước giá sàn (đồng) — null khi thiếu dữ liệu.
+   * Thị trường không có lệnh cắt lỗ tự động: đây là mức TỰ HỦY VỊ THẾ tham khảo, không phải khuyến nghị */
+  suggestedStop: number | null;
+  /** Khoảng cách từ giá hiện tại xuống suggestedStop (%) — độ rộng biên lắc của mã */
+  stopDistancePct: number | null;
+  /** Hỗ trợ 60 phiên gần nhất (đồng) — mốc kỹ thuật thay thế cho stop ATR */
+  support: number | null;
   flags: string[];
 }
 
@@ -528,6 +553,21 @@ export function scanPortfolio(
     if (h.profitRate !== null && h.profitRate < -20) posFlags.push(`đang lỗ ${h.profitRate.toFixed(1)}% — vị thế lỗ sâu, cần quyết định cắt hay giữ có lý do`);
     if (h.qty !== null && h.sellableQty !== null && h.sellableQty < h.qty) posFlags.push(`${h.qty - h.sellableQty}cp chưa về (T+2) — chưa bán được ngay`);
     if (h.qty !== null && h.qty % 100 !== 0) posFlags.push(`${h.qty % 100}cp lô lẻ trong vị thế — lô lẻ chỉ khớp phiên liên tục, thanh khoản yếu và thường khớp giá xấu hơn lô chẵn`);
+    // Stop tham chiếu theo biên lắc thật của mã — ATR đã tính sẵn trong phân tích, không tốn thêm call.
+    // Tròn XUỐNG theo bước giá sàn: stop xa hơn một chút là chiều an toàn (không bị quét bởi nhiễu).
+    let suggestedStop: number | null = null;
+    let stopDistancePct: number | null = null;
+    const support = analysis?.levels?.support ?? null;
+    if (analysis && analysis.levels?.atr14 != null && analysis.price > 0) {
+      const listed = searchListing(h.code);
+      const raw = analysis.price - 2 * (analysis.levels?.atr14 ?? 0);
+      const step = listed ? tickStep(listed.exchange, raw) : 1;
+      suggestedStop = Math.floor(raw / step) * step;
+      if (suggestedStop <= 0) suggestedStop = null;
+      else {
+        stopDistancePct = Math.round(((analysis.price - suggestedStop) / analysis.price) * 1000) / 10;
+      }
+    }
     positions.push({
       code: h.code,
       name: h.name,
@@ -536,6 +576,9 @@ export function scanPortfolio(
       weightPct: weight !== null ? Math.round(weight * 10) / 10 : null,
       score: analysis?.score ?? null,
       label: analysis?.label ?? null,
+      suggestedStop,
+      stopDistancePct,
+      support,
       flags: posFlags,
     });
   }
