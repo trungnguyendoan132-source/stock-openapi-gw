@@ -106,11 +106,13 @@ function holdingOf(row: Record<string, unknown>): Holding | null {
   const market = numOf(row, 'marketPrice', 'lastPrice', 'currentPrice');
   const evalAmount = market !== null && qty !== null ? market * qty : null;
   const profit = evalAmount !== null && cost !== null && qty !== null ? evalAmount - cost * qty : null;
+  const sellableQty = numOf(row, 'tradeQuantity', 'sellableQuantity', 'availableQuantity');
   return {
     code,
     name: searchListing(code)?.name ?? code,
     qty,
-    sellableQty: numOf(row, 'tradeQuantity', 'sellableQuantity', 'availableQuantity'),
+    sellableQty,
+    awaitingQty: qty !== null && sellableQty !== null ? Math.max(0, qty - sellableQty) : null,
     avgPrice: cost,
     price: market,
     evalAmount,
@@ -141,6 +143,9 @@ export async function balance(ctx: Ctx): Promise<BalanceResult> {
       estimatedAssets: totalCash !== null ? totalCash + evaluation : null,
     },
     holdings,
+    warnings: holdings
+      .filter((h) => h.awaitingQty !== null && h.awaitingQty > 0)
+      .map((h) => `${h.code}: ${h.awaitingQty} cổ chờ về (T+2) trong tổng ${h.qty} cổ — chưa bán được, đây là cơ chế thanh toán bình thường không phải lỗi`),
     truncated: false,
   };
 }

@@ -172,6 +172,9 @@ export interface Holding {
   qty: number | null;
   /** Số bán được ngay (đã qua T+2) */
   sellableQty: number | null;
+  /** Số CHỜ VỀ (qty − sellableQty): cổ mua T/T+1 chưa về tài khoản — không bán được, không phải lỗi.
+   * null khi thiếu một trong hai nguồn. Câu hỏi kinh điển của người mới: "sao không bán được cổ vừa mua?" */
+  awaitingQty: number | null;
   avgPrice: number | null;
   price: number | null;
   evalAmount: number | null;
@@ -257,6 +260,8 @@ export interface CorporateActionsResult {
 export interface BalanceResult {
   totals: BalanceTotals;
   holdings: Holding[];
+  /** Cờ nghiệp vụ tiếng Việt — VD: vị thế có cổ chờ về T+2 không bán được ngay */
+  warnings: string[];
   truncated: boolean;
 }
 

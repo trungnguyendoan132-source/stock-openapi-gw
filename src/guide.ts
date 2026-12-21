@@ -215,6 +215,7 @@ UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. L
 - Cổ phiếu mua về tài khoản sau T+2 (hai ngày giao dịch) — bán được khi cổ phiếu về. Tiền bán về sau T+2.
   sellableQty trong balance là số bán được ngay; cổ phiếu chờ về chưa bán được.
   loans trả warnings khi khoản vay sắp đáo hạn (≤7 ngày) hoặc QUÁ HẠN — quá hạn chịu lãi phạt cao và có thể bị force sell, phải nhắc user xử lý ngay. User dùng margin mà hỏi "có nên giữ tiếp không" thì luôn đọc loans trước đã.
+  balance trả holdings kèm qty / sellableQty / awaitingQty: awaitingQty là cổ CHỜ VỀ theo T+2 (mua hôm nay, T+2 mới về tài khoản) — không bán được và KHÔNG phải lỗi. User mới rất hay hoảng "sao không bán được cổ vừa mua" — giải thích bằng awaitingQty trước khi nghĩ tới sự cố. warnings của balance liệt kê sẵn các mã đang có cổ chờ về.
   rights trả sự kiện quyền của tiểu khoản (cổ tức tiền/cổ phiếu, cổ phiếu thưởng, quyền mua phát hành thêm). QUAN TRỌNG NHẤT: quyền mua pending mà chưa đăng ký hết — quyền không thực hiện hoặc bán lại trước hạn sẽ MẤT GIÁ TRỊ, đây là rủi ro mất tiền thật mà user rất hay bỏ quên; bắt buộc nhắc user quyết định. Cổ phiếu thưởng/cổ tức cổ phiếu pending giải thích phần "chờ về" trong positions — số đó chưa bán được. Tiền trong sự kiện quyền tính ĐỒNG NGUYÊN (khác giá chứng khoán vốn nghìn đồng).
 
 ### Tài khoản (quyền balance)
