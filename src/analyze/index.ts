@@ -159,6 +159,9 @@ export interface StockAnalysis {
   intraday: IntradayContext | null;
   /** diễn giải sổ giá — null khi ngoài giờ/không lấy được */
   depth: DepthAnalysis | null;
+  /** Giá khớp dự kiến phiên định kỳ đang diễn ra (ATO/ATC) — null ngoài phiên định kỳ.
+   * Giá dự kiến thay đổi liên tục tới khi đóng phiên — xem at là giờ chốt dữ liệu */
+  auction: { expectedPrice: number | null; expectedQty: number | null; at: string | null; vsReferencePct: number | null; note: string } | null;
   /** Sức mạnh tương đối so với VNINDEX — null khi không có chuỗi chỉ số để so */
   relativeToIndex: RelativeStrength | null;
   /** chỉ số chuẩn mà relativeToIndex so với — theo sàn của mã (HNX→HNXINDEX, UPCOM→UPCOM, còn lại VNINDEX) */
@@ -234,6 +237,8 @@ export interface AnalyzeStockOptions {
   benchmarkIndex?: string;
   /** Sàn của mã (HOSE/HNX/UPCOM) — để chọn đúng biên độ khi quét méo chuỗi giá do chia tách */
   exchange?: string | null;
+  /** Giá khớp dự kiến phiên định kỳ (chỉ fetch khi đang ATO/ATC) — ngoài phiên null */
+  auction?: { expectedPrice: number | null; expectedQty: number | null; at: string | null } | null;
 }
 
 export function analyzeStock(
@@ -331,6 +336,20 @@ export function analyzeStock(
       ? intradayContext(opts.minuteRows, datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close, volume: d.bar.volume })), now)
       : null,
     depth: opts.depth ? analyzeDepth(opts.depth) : null,
+    auction: (() => {
+      if (!opts.auction || opts.auction.expectedPrice === null) return null;
+      const ep = opts.auction.expectedPrice!;
+      const ref = reference ?? info?.price ?? null;
+      const vsRef = ref !== null && ref > 0 ? round2(((ep - ref) / ref) * 100) : null;
+      const dir = vsRef !== null ? (vsRef > 0.3 ? `CAO HƠN tham chiếu ${vsRef}%` : vsRef < -0.3 ? `THẤP HƠN tham chiếu ${Math.abs(vsRef)}%` : 'sát tham chiếu') : 'không có tham chiếu để so';
+      return {
+        expectedPrice: ep,
+        expectedQty: opts.auction.expectedQty ?? null,
+        at: opts.auction.at ?? null,
+        vsReferencePct: vsRef,
+        note: `giá khớp dự kiến phiên định kỳ ${ep.toLocaleString('vi-VN')}đ (${dir})${opts.auction.at ? ` lúc ${opts.auction.at}` : ''} — con số thay đổi liên tục tới khi đóng phiên, không phải giá khớp chắc chắn`,
+      };
+    })(),
     relativeToIndex: opts.indexChart
       ? relativeStrength(
         datedBarsOf(chart).map((d) => ({ date: d.date, close: d.bar.close })),

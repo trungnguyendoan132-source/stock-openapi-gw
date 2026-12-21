@@ -473,6 +473,46 @@ test('scanPortfolio: không đủ dữ liệu ATR thì stressTest null chứ kh�
   assert.equal(scan.stressTest, null);
 });
 
+test('analyzeStock: auction trong phiên định kỳ — giá dự kiến, chênh tham chiếu, note rõ là dự kiến', () => {
+  const chart = {
+    code: 'HPG', period: 'day' as const, unit: null, truncated: false,
+    rows: series(60, (i) => 24000 + i * 50).map((b, i) => ({
+      date: `20260${String(900 + i)}`, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, amount: null,
+    })).reverse(),
+  };
+  const info = {
+    code: 'HPG', name: 'Hòa Phát', price: 26550, change: 550, changeRate: 2.1, volume: null, open: null, high: null, low: null,
+    upperLimit: 27800, lowerLimit: 24200, high250: null, low250: null, marketCap: null, per: null, pbr: null, eps: null, roe: null,
+    sales: null, operatingProfit: null, netIncome: null, tradingRestrictions: [],
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any;
+  // giá dự kiến 27000 vs tham chiếu 26000 (= price − change) → +3.85% cao hơn
+  const a = analyzeStock('HPG', chart, info, null, { auction: { expectedPrice: 27000, expectedQty: 1_500_000, at: '09:10:00' } });
+  assert.ok(a, 'phân tích được');
+  assert.ok(a.auction, 'auction hiện diện');
+  assert.equal(a.auction!.expectedPrice, 27000);
+  assert.equal(a.auction!.expectedQty, 1_500_000);
+  assert.ok(a.auction!.vsReferencePct! > 3, `cao hơn tham chiếu rõ rệt: ${a.auction!.vsReferencePct}`);
+  assert.match(a.auction!.note, /dự kiến/);
+  assert.match(a.auction!.note, /không phải giá khớp chắc chắn/, 'note phải chống hiểu nhầm là giá chốt');
+  assert.match(a.auction!.note, /CAO HƠN tham chiếu/);
+});
+
+test('analyzeStock: auction null hoặc thiếu giá thì trường auction null', () => {
+  const chart = {
+    code: 'HPG', period: 'day' as const, unit: null, truncated: false,
+    rows: series(60, (i) => 24000 + i * 50).map((b, i) => ({
+      date: `20260${String(900 + i)}`, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume, amount: null,
+    })).reverse(),
+  };
+  const noAuction = analyzeStock('HPG', chart, null, null, {});
+  assert.equal(noAuction!.auction, null, 'không truyền thì null');
+  const empty = analyzeStock('HPG', chart, null, null, { auction: { expectedPrice: null, expectedQty: null, at: null } });
+  assert.equal(empty!.auction, null, 'không có giá dự kiến thì null');
+  const thiu = analyzeStock('HPG', chart, null, null, { auction: null });
+  assert.equal(thiu!.auction, null);
+});
+
 // chống unused warnings cho fixture nhập thêm
 void combinedKey;
 void vnSecdef;
