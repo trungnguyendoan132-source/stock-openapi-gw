@@ -271,6 +271,33 @@ export async function placeOrder<C>(
             : 'tỷ trọng sức mua lệnh này chiếm — tham khảo mức tập trung danh mục',
       }
       : null;
+    // Khoảng cách giá đặt so thị trường — typo kiểu thiếu/thừa một chữ số vẫn nằm trong biên trần/sàn
+    // nên validation cứng không bắt được, nhưng lệnh "không bao giờ khớp" hoặc "khớp ngay giá xấu" là hậu quả thật
+    const lastClose = limits?.lastClose ?? null;
+    const priceDistance = order.type === 'limit' && typeof order.price === 'number' && order.price > 0 && lastClose !== null && lastClose > 0
+      ? (() => {
+        const passiveGap = side === 'buy'
+          ? (lastClose - order.price!) / lastClose
+          : (order.price! - lastClose) / lastClose;
+        const gapPct = Math.round(passiveGap * 1000) / 10;
+        const dir = side === 'buy' ? 'thấp hơn' : 'cao hơn';
+        let note: string;
+        if (passiveGap >= 0.05) {
+          note = `giá đặt ${dir} thị trường ~${gapPct}% — lệnh gần như KHÔNG THỂ khớp hôm nay trừ khi thị trường biến động rất mạnh; nếu ý định là khớp được thì kiểm tra kỹ có phải typo thiếu/thừa một chữ số không`;
+        } else if (passiveGap >= 0.01) {
+          note = `giá đặt ${dir} thị trường ~${gapPct}% — chỉ khớp khi giá quay đầu tới mức này (đặt thấp/xa là chiến lược hợp lệ nếu cố ý)`;
+        } else if (passiveGap <= -0.03) {
+          note = `giá đặt ${side === 'buy' ? 'CAO HƠN' : 'THẤP HƠN'} thị trường ~${Math.abs(gapPct)}% — lệnh sẽ khớp gần như ngay ở giá thị trường (không phải giá đặt); nếu không cố ý trả giá cao/nhận giá thấp để khớp chắc thì kiểm tra lại typo`;
+        } else {
+          note = 'giá đặt sát thị trường — có thể khớp sớm';
+        }
+        return {
+          marketPrice: lastClose,
+          passiveGapPct: gapPct,
+          note,
+        };
+      })()
+      : null;
     return {
       status: 200 as const,
       body: {
@@ -282,6 +309,7 @@ export async function placeOrder<C>(
         ...(costs !== null ? { costs } : {}),
         ...(powerUse !== null ? { powerUse } : {}),
         ...(liquidityImpact !== null ? { liquidityImpact } : {}),
+        ...(priceDistance !== null ? { priceDistance } : {}),
         // Trạng thái khác thường của mã trên sàn (đình chỉ/hạn chế/cảnh cáo) — money-safety phải nổi bật,
         // không chìm trong limits; cũng nằm sẵn trong limits.restrictions cho ai đọc sâu
         ...(limits?.restrictions?.length ? { tradingRestrictions: limits.restrictions } : {}),

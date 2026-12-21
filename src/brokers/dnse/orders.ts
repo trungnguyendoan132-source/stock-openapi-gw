@@ -189,7 +189,7 @@ async function ppseOf(ctx: Ctx, loanPicker: (ctx: Ctx, symbol: string) => Promis
 export async function validateDnseOrder(
   ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>,
   loanLister?: (symbol: string) => Promise<LoanPackage[] | null>,
-): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null; buyingFeeRate?: number | null; sellingFeeRate?: number | null; restrictions?: string[] } | null> {
+): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null; lastClose?: number | null; buyingFeeRate?: number | null; sellingFeeRate?: number | null; restrictions?: string[] } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
 
@@ -249,11 +249,14 @@ export async function validateDnseOrder(
   // Thanh khoản trung bình 20 phiên (đồng/ngày) — best-effort: preview cần để cảnh báo tác động giá
   // khi lệnh chiếm tỷ trọng lớn trong thanh khoản ngày của mã (nhất là small-cap VN)
   let avgDailyValue: number | null = null;
+  let lastClose: number | null = null;
   const chart = await chartPromise;
   if (chart !== null) {
     const rows = (chart.rows as Array<{ close: number | null; volume: number | null }>).filter((r) => typeof r.close === 'number' && typeof r.volume === 'number');
     const values = rows.slice(-20).map((r) => (r.close ?? 0) * (r.volume ?? 0)).filter((v) => v > 0);
     if (values.length >= 5) avgDailyValue = values.reduce((s, v) => s + v, 0) / values.length;
+    // Nến cuối chuỗi là proxy giá thị trường gần nhất — preview cảnh báo giá đặt xa thị trường (typo kiểu thiếu/thừa một chữ số)
+    if (rows.length > 0) lastClose = rows[rows.length - 1].close ?? null;
   }
   // Phí giao dịch THẬT của tài khoản theo gói tiền mặt mặc định (brokerFirmBuying/SellingFeeRate).
   // Cache hit gần như chắc chắn vì ppseOf/loanPicker đã load gói vay trong chính validation này —
@@ -274,7 +277,7 @@ export async function validateDnseOrder(
     }
   }
   return band !== null || ppBuy !== null || avgDailyValue !== null || buyingFeeRate !== null
-    ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue, buyingFeeRate, sellingFeeRate, restrictions: band?.restrictions ?? [] }
+    ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy, avgDailyValue, lastClose, buyingFeeRate, sellingFeeRate, restrictions: band?.restrictions ?? [] }
     : null;
 }
 

@@ -242,6 +242,71 @@ test('liquidityImpact: lệnh chiếm phần lớn thanh khoản ngày thì cả
   assert.match(body.liquidityImpact.note, /chia nhỏ/, body.liquidityImpact.note);
 });
 
+test('priceDistance: giá đặt thấp xa thị trường cảnh báo typo, sát thị trường thì note nhẹ', async () => {
+  const chartStub = (close: number) => {
+    const len = 20;
+    const t0 = 1700000000 - len * 86400;
+    return {
+      body: {
+        s: 'ok',
+        t: Array.from({ length: len }, (_, i) => t0 + i * 86400),
+        o: Array.from({ length: len }, () => close),
+        h: Array.from({ length: len }, () => close * 1.01),
+        l: Array.from({ length: len }, () => close * 0.99),
+        c: Array.from({ length: len }, () => close),
+        v: Array.from({ length: len }, () => 20000),
+      },
+    };
+  };
+  {
+    const { post, fake } = setup();
+    fake.stub('/price/ohlc', chartStub(25)); // thị trường 25.000đ
+    // mua ở 23.000 = thấp hơn 8% → cảnh báo typo/không thể khớp
+    const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 23500 });
+    assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+    const body: any = await r.json();
+    assert.ok(body.priceDistance, 'phải có priceDistance: ' + JSON.stringify(body).slice(0, 300));
+    assert.equal(body.priceDistance.marketPrice, 25000);
+    assert.ok(body.priceDistance.passiveGapPct >= 5.9, `gap ${body.priceDistance.passiveGapPct}`);
+    assert.match(body.priceDistance.note, /KHÔNG THỂ khớp/);
+    assert.match(body.priceDistance.note, /typo/);
+  }
+  {
+    const { post, fake } = setup();
+    fake.stub('/price/ohlc', chartStub(25));
+    // mua ở 24.900 = thấp hơn 0.4% → sát thị trường, note nhẹ
+    const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 24900 });
+    const body: any = await r.json();
+    assert.match(body.priceDistance.note, /sát thị trường/);
+  }
+  {
+    const { post, fake } = setup();
+    fake.stub('/price/ohlc', chartStub(25));
+    // mua ở 26.200 = CAO hơn thị trường 4.8% → khớp ngay, cảnh báo kiểm tra
+    const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 26200 });
+    const body: any = await r.json();
+    assert.ok(body.priceDistance.passiveGapPct < 0, 'aggressive → gap âm');
+    assert.match(body.priceDistance.note, /khớp gần như ngay/);
+  }
+  {
+    // bán ở giá cao xa thị trường — chiều sell cũng diễn giải đúng
+    const { post, fake } = setup();
+    fake.stub('/price/ohlc', chartStub(25));
+    const r = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 26500 });
+    const body: any = await r.json();
+    assert.ok(body.priceDistance.passiveGapPct >= 5.9, `sell gap ${body.priceDistance?.passiveGapPct}`);
+    assert.match(body.priceDistance.note, /cao hơn/);
+  }
+  {
+    // lệnh market không có giá → không có priceDistance
+    const { post, fake } = setup();
+    fake.stub('/price/ohlc', chartStub(25));
+    const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
+    const body: any = await r.json();
+    assert.equal(body.priceDistance, undefined);
+  }
+});
+
 test('liquidityImpact: lệnh nhỏ so với thanh khoản thì note nhẹ, không cảnh báo', async () => {
   const { post, otp, fake } = setup();
   await otp();
