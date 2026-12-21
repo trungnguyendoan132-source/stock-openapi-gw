@@ -387,3 +387,83 @@ test('volume zero/null toàn chuỗi: avgDailyValue null, không crash không c�
   assert.equal(a.liquidity.avgDailyValue20Billion, null);
   assert.ok(!a.riskFlags.some((f) => f.toLowerCase().includes('thanh khoản')));
 });
+
+// ── Breakout/breakdown 20 phiên ──────────────────────
+
+/** Chuỗi đi ngang quanh base rồi phiên cuối đóng ở closeEnd, volume cuối volEnd */
+function breakoutBars(count: number, base: number, closeEnd: number, volEnd: number, baseVol = 1000): Bar[] {
+  const bars: Bar[] = Array.from({ length: count - 1 }, (_, i) => ({
+    open: base, high: base * 1.01, low: base * 0.99, close: base, volume: baseVol,
+  }));
+  bars.push({ open: base, high: Math.max(base, closeEnd) * 1.005, low: Math.min(base, closeEnd) * 0.995, close: closeEnd, volume: volEnd });
+  return bars;
+}
+
+test('breakout vượt đỉnh 20 phiên kèm khối lượng: điểm dương mạnh +10', () => {
+  // base 100, đỉnh 20 phiên trước = 101; phiên cuối đóng 103 với vol gấp 3 lần
+  const bars = breakoutBars(60, 100, 103, 3000);
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const bo = a.components.find((c) => c.key === 'breakout')!;
+  assert.equal(bo.points, 10, `điểm breakout ${bo.points}`);
+  assert.match(bo.detail, /vượt đỉnh 20 phiên/);
+  assert.match(bo.detail, /xác nhận/);
+});
+
+test('breakout cạn khối lượng: điểm giảm còn +4 và cảnh báo bull trap', () => {
+  // volume cuối bằng nửa trung bình
+  const bars = breakoutBars(60, 100, 103, 400);
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const bo = a.components.find((c) => c.key === 'breakout')!;
+  assert.equal(bo.points, 4, `điểm ${bo.points}`);
+  assert.match(bo.detail, /bull trap/);
+});
+
+test('không vượt đỉnh (chỉ sát): breakout 0 điểm — phân biệt với vị trí giá', () => {
+  // đóng đúng bằng đỉnh cũ 101 — không phải vượt
+  const bars = breakoutBars(60, 100, 100.5, 3000);
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const bo = a.components.find((c) => c.key === 'breakout')!;
+  assert.equal(bo.points, 0);
+  assert.match(bo.detail, /trong biên/);
+});
+
+test('breakdown xuyên đáy kèm khối lượng bán tháo: -10', () => {
+  const bars = breakoutBars(60, 100, 97, 3000);
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const bo = a.components.find((c) => c.key === 'breakout')!;
+  assert.equal(bo.points, -10);
+  assert.match(bo.detail, /xuyên đáy 20 phiên/);
+  assert.match(bo.detail, /xác nhận/);
+});
+
+test('breakdown không khối lượng: -6, dạng trôi nền', () => {
+  const bars = breakoutBars(60, 100, 97, 900);
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const bo = a.components.find((c) => c.key === 'breakout')!;
+  assert.equal(bo.points, -6);
+  assert.match(bo.detail, /trôi nền/);
+});
+
+test('phiên cuối tự nó không được tính vào đỉnh 20 phiên (breakout thật là vượt đỉnh TRƯỚC đó)', () => {
+  // chuỗi giảm dần: đỉnh xa xưa cao nhưng 20 phiên gần thấp — close cuối chỉ cần vượt đỉnh 20 phiên GẦN
+  const bars: Bar[] = Array.from({ length: 60 }, (_, i) => {
+    const base = i < 30 ? 200 : 100; // 30 phiên đầu ở 200, 30 phiên sau ở 100
+    return { open: base, high: base * 1.01, low: base * 0.99, close: base, volume: 1000 };
+  });
+  // phiên cuối vượt 101 nhưng còn xa 200: vẫn là breakout của đỉnh 20 phiên gần
+  bars[59] = { open: 100, high: 103, low: 99, close: 102, volume: 2000 };
+  const a = analyzeStock('ABC', chartOf(bars), null)!;
+  const bo = a.components.find((c) => c.key === 'breakout')!;
+  assert.ok(bo.points >= 6, `đỉnh 20 phiên gần là 101 chứ không phải 202: ${bo.detail}`);
+});
+
+test('chuỗi 21-24 nến: breakout không chấm (thiếu nền 25 nến)', () => {
+  const bars = breakoutBars(22, 100, 103, 3000);
+  const a = analyzeStock('ABC', chartOf(bars), null);
+  // analyzeStock cần >= 20 nến — 22 nến vẫn phân tích được nhưng breakout phải neutral
+  if (a) {
+    const bo = a.components.find((c) => c.key === 'breakout')!;
+    assert.equal(bo.points, 0);
+    assert.match(bo.detail, /ngắn/);
+  }
+});

@@ -13,7 +13,7 @@ import {
 
 /** Một thành phần điểm: tên, điểm đóng góp, giải thích đọc được */
 export interface ScoreComponent {
-  key: 'trend' | 'momentum' | 'volume' | 'position' | 'volatility' | 'foreign';
+  key: 'trend' | 'momentum' | 'volume' | 'position' | 'volatility' | 'foreign' | 'breakout';
   label: string;
   points: number;
   detail: string;
@@ -196,6 +196,46 @@ function volatilityScore(closes: readonly number[], bars: readonly Bar[], bb: Bo
   return { comp: { key: 'volatility', label: 'Biến động', points: pts, detail: why.join('; ') || 'thiếu dữ liệu' }, notes };
 }
 
+/**
+ * Điểm breakout ±10: vượt đỉnh/đáy 20 phiên của chính phiên hiện tại — tín hiệu momentum kinh điển TTCK VN.
+ * Khác với "sát đỉnh" của vị trí giá: đây là HÀNH ĐỘNG vượt, không phải vị trí. Khối lượng xác nhận
+ * là then chốt — breakout cạn volume trên TTCK VN rất hay là bull trap kéo xả.
+ */
+function breakoutScore(bars: readonly Bar[]): ScoreComponent {
+  if (bars.length < 25) return { key: 'breakout', label: 'Breakout', points: 0, detail: 'chuỗi ngắn hơn 25 nến — không đo breakout' };
+  const last = bars[bars.length - 1];
+  const prior = bars.slice(-21, -1); // 20 phiên TRƯỚC phiên hiện tại — không gồm hiện tại
+  const priorHigh = Math.max(...prior.map((b) => b.high));
+  const priorLow = Math.min(...prior.map((b) => b.low));
+  const vols = bars.map((b) => b.volume);
+  const vr = volumeRatio(vols, 20);
+
+  if (last.close > priorHigh) {
+    let pts = 6;
+    const why = [`đóng cửa vượt đỉnh 20 phiên (${vnd(priorHigh)}đ) — breakout xu hướng tăng`];
+    if (vr !== null && vr >= 1.5) {
+      pts += 4;
+      why.push(`khối lượng gấp ${fmt(vr, 1)} lần trung bình — breakout có lực xác nhận`);
+    } else if (vr !== null && vr < 1) {
+      pts -= 2;
+      why.push(`khối lượng chỉ bằng ${fmt(vr, 1)} lần trung bình — breakout thiếu xác nhận, coi chừng bull trap`);
+    }
+    return { key: 'breakout', label: 'Breakout', points: pts, detail: why.join('; ') };
+  }
+  if (last.close < priorLow) {
+    let pts = -6;
+    const why = [`đóng cửa xuyên đáy 20 phiên (${vnd(priorLow)}đ) — breakdown xu hướng giảm`];
+    if (vr !== null && vr >= 1.5) {
+      pts -= 4;
+      why.push(`khối lượng gấp ${fmt(vr, 1)} lần trung bình — lực bán tháo xác nhận breakdown`);
+    } else {
+      why.push('khối lượng không đột biến — breakdown dạng trôi nền');
+    }
+    return { key: 'breakout', label: 'Breakout', points: pts, detail: why.join('; ') };
+  }
+  return { key: 'breakout', label: 'Breakout', points: 0, detail: 'trong biên 20 phiên — không breakout/breakdown' };
+}
+
 /** Điểm dòng ngoại ±10 (khối ngoại — chuyên biệt TTCK Việt Nam) */
 function foreignScore(input: SignalInput): ScoreComponent | null {
   if (input.foreignNet === null || input.foreignNet === undefined) return null;
@@ -229,8 +269,9 @@ export function scoreStock(input: SignalInput): { signal: StockSignal; bars: Bar
   const position = positionScore(input, closes, bb);
   const volatility = volatilityScore(closes, bars, bb);
   const foreign = foreignScore(input);
+  const breakout = breakoutScore(bars);
 
-  const components = [trend, momentum.comp, volume, position.comp, volatility.comp, ...(foreign ? [foreign] : [])];
+  const components = [trend, momentum.comp, volume, position.comp, volatility.comp, breakout, ...(foreign ? [foreign] : [])];
   const raw = components.reduce((a, c) => a + c.points, 0);
   const score = Math.max(-100, Math.min(100, raw));
 
