@@ -229,6 +229,20 @@ export async function placeOrder<C>(
         ? 'netBeforeFees là tiền thực nhận sau thuế 0.1% (cố định theo luật) nhưng chưa trừ phí môi giới theo gói tài khoản (thường 0.1-0.25%)'
         : 'chưa gồm phí môi giới theo gói tài khoản (thường 0.1-0.25%) — lệnh mua không chịu thuế',
     } : null;
+
+    // Tỷ trọng sức mua mà lệnh chiếm — cảnh báo tập trung: typo thêm một số 0 là all-in tài khoản,
+    // user đọc con số tuyệt đối khó nhận ra, tỷ trọng thì thấy ngay
+    const ppBuy = limits?.ppBuy ?? null;
+    const powerUse = side === 'buy' && ppBuy !== null && ppBuy > 0 && estimatedValue !== null
+      ? {
+        pct: Math.round((estimatedValue / ppBuy) * 1000) / 10,
+        note: estimatedValue / ppBuy >= 0.95
+          ? `CẢNH BÁO TẬP TRUNG: lệnh chiếm gần như TOÀN BỘ sức mua tài khoản (~${Math.round((estimatedValue / ppBuy) * 100)}%) — kiểm tra kỹ khối lượng/giá trước khi xin user duyệt, typo một chữ số cũng thành all-in`
+          : estimatedValue / ppBuy >= 0.8
+            ? `lệnh chiếm phần lớn sức mua tài khoản (~${Math.round((estimatedValue / ppBuy) * 100)}%) — xác nhận user thật sự muốn tập trung vậy vào một mã`
+            : 'tỷ trọng sức mua lệnh này chiếm — tham khảo mức tập trung danh mục',
+      }
+      : null;
     return {
       status: 200 as const,
       body: {
@@ -238,6 +252,7 @@ export async function placeOrder<C>(
         message: previewMessage(port),
         ...(estimatedValue !== null ? { estimatedValue } : {}),
         ...(costs !== null ? { costs } : {}),
+        ...(powerUse !== null ? { powerUse } : {}),
         ...(limits ? { limits } : {}),
         ...(auction ? { auction } : {}),
         sessionNote,

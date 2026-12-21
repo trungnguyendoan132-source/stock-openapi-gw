@@ -77,7 +77,7 @@ export interface Ops<C = unknown> {
    * Trả biên trần/sàn/tham chiếu hôm nay khi đọc được (đồng) — đưa vào câu trả lời xem trước cho agent tham khảo.
    * Lỗi mạng khi tra biên KHÔNG được ném: trả null phần biên, lệnh vẫn xem trước được (confirm sẽ kiểm lại).
    */
-  validateOrder?: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null>;
+  validateOrder?: (ctx: OpCtx<C>, side: Side, order: OrderInput) => Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null } | null>;
   /**
    * Trạng thái phiên THẬT từ sàn (tùy chọn, best-effort): sessionId của bảng lô chẵn + hôm nay có phải ngày giao dịch.
    * null khi không lấy được — caller rơi về logic phiên theo giờ. Không được ném lỗi mạng.

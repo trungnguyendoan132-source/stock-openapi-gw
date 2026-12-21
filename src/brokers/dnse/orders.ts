@@ -160,7 +160,7 @@ async function ppseOf(ctx: Ctx, loanPicker: (ctx: Ctx, symbol: string) => Promis
 
 export async function validateDnseOrder(
   ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>,
-): Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null> {
+): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
 
@@ -195,10 +195,14 @@ export async function validateDnseOrder(
   }
 
   // Kiểm sức mua/bán bằng ppse của DNSE (best-effort): mua ở giá lệnh hoặc giá trần (lệnh không giá), bán thì qmaxSell
+  let ppBuy: number | null = null;
+  let qmaxBuy: number | null = null;
   const checkPrice = order.price ?? band?.ceiling ?? band?.reference ?? null;
   if (checkPrice !== null) {
     const pp = await ppseOf(ctx, loanPicker, order.code, checkPrice);
     if (pp !== null) {
+      ppBuy = pp.ppBuy;
+      qmaxBuy = pp.qmaxBuy;
       if (side === 'sell' && pp.qmaxSell !== null && order.qty > pp.qmaxSell) {
         throw new InputError(`Bán ${order.qty} cp ${order.code} nhưng chỉ bán được tối đa ${pp.qmaxSell} cp — phần còn lại đang chờ về (T+2) hoặc đã treo ở lệnh bán khác. Giảm qty xuống tối đa ${pp.qmaxSell}. Không gửi lệnh.`);
       }
@@ -208,7 +212,7 @@ export async function validateDnseOrder(
       }
     }
   }
-  return band;
+  return band !== null || ppBuy !== null ? { ceiling: band?.ceiling ?? null, floor: band?.floor ?? null, reference: band?.reference ?? null, ppBuy, qmaxBuy } : null;
 }
 
 // ── Mua/bán ──────────────────────────────────────────

@@ -204,6 +204,37 @@ test('bán quá qmaxSell của ppse bị 400 ngay xem trước, trong sức bán
   assert.equal(ok.status, 200, JSON.stringify(await ok.json()));
 });
 
+test('powerUse: lệnh mua chiếm gần hết sức mua thì cảnh báo TẬP TRUNG, chiếm ít thì note nhẹ', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  // Sức mua chỉ 3 triệu — mua 100cp × 25.000 = 2.5 triệu chiếm 83% → cảnh báo phần lớn
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 100000, qmaxSell: 100, pp0Buy: 3_000_000, price: 25000 } });
+  const big = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 25000 });
+  assert.equal(big.status, 200, JSON.stringify(await big.clone().json()));
+  const bigBody: any = await big.json();
+  assert.ok(bigBody.powerUse.pct > 80, `pct ${bigBody.powerUse.pct}`);
+  assert.match(bigBody.powerUse.note, /phần lớn sức mua/, bigBody.powerUse.note);
+  // Sức mua 1 tỷ — cùng lệnh đó chỉ chiếm 0.25% → note nhẹ không cảnh báo
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 100000, qmaxSell: 100, pp0Buy: 1_000_000_000, price: 25000 } });
+  const small = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 25000 });
+  const smallBody: any = await small.json();
+  assert.ok(smallBody.powerUse.pct < 5, `pct ${smallBody.powerUse.pct}`);
+  assert.match(smallBody.powerUse.note, /tham khảo/, smallBody.powerUse.note);
+  assert.ok(!smallBody.powerUse.note.includes('CẢNH BÁO'), 'không cảnh báo khi tỷ trọng nhỏ');
+});
+
+test('powerUse: ≥95% sức mua thì cảnh báo all-in mạnh nhất', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  // Sức mua 2.6 triệu — lệnh 2.5 triệu = 96%
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 100000, qmaxSell: 100, pp0Buy: 2_600_000, price: 25000 } });
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 25000 });
+  const body: any = await r.json();
+  assert.ok(body.powerUse.pct >= 95, `pct ${body.powerUse.pct}`);
+  assert.match(body.powerUse.note, /CẢNH BÁO TẬP TRUNG/, body.powerUse.note);
+  assert.match(body.powerUse.note, /all-in/, body.powerUse.note);
+});
+
 test('mua quá qmaxBuy của ppse bị 400 ngay xem trước kèm sức mua', async () => {
   const { post, fake } = setup();
   fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 120, qmaxSell: 100, pp0Buy: 3_000_000, price: 25000 } });

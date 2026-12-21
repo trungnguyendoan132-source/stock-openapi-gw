@@ -858,10 +858,13 @@ test('preview/kết quả lệnh DNSE mang broker dnse/DNSE sau các ô khác; c
 
   const previewBody = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
   assert.equal(previewBody.status, 200);
-  assert.deepEqual(Object.keys(previewBody.body), ['preview', 'order', 'typeName', 'message', 'estimatedValue', 'costs', 'limits', 'sessionNote', 'broker', 'brokerName']);
+  assert.deepEqual(Object.keys(previewBody.body), ['preview', 'order', 'typeName', 'message', 'estimatedValue', 'costs', 'powerUse', 'limits', 'sessionNote', 'broker', 'brokerName']);
   assert.equal(previewBody.body.estimatedValue, 2500000, 'ước giá trị lệnh market: qty × tham chiếu (100 × 25.000)');
   assert.equal(previewBody.body.costs.sellTax, 0, 'lệnh mua không chịu thuế');
   assert.equal(previewBody.body.costs.netBeforeFees, 2500000, 'mua: tiền phải trả trước phí');
+  assert.ok(typeof previewBody.body.powerUse.pct === 'number', 'powerUse có tỷ trọng % sức mua');
+  assert.ok(previewBody.body.powerUse.pct >= 0 && previewBody.body.powerUse.pct <= 100, `pct hợp lệ: ${previewBody.body.powerUse.pct}`);
+  assert.ok(typeof previewBody.body.powerUse.note === 'string' && previewBody.body.powerUse.note.length > 10);
   assert.equal(typeof previewBody.body.limits.ceiling, 'number', 'xem trước mang biên trần/sàn/tham chiếu cho agent tham khảo');
   assert.equal(typeof previewBody.body.limits.floor, 'number');
   assert.equal(typeof previewBody.body.limits.reference, 'number');
