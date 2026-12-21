@@ -215,7 +215,7 @@ UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. L
 ### Phiên giao dịch (giờ Việt Nam, UTC+7)
 - HOSE: ATO 9:00~9:15 (khớp định kỳ mở cửa), liên tục 9:15~11:30, nghỉ trưa, liên tục 13:00~14:30, ATC 14:30~14:45 (khớp định kỳ đóng cửa).
 - HNX: liên tục 9:00~11:30 và 13:00~14:30, ATC 14:30~14:45. Không có ATO trên HNX.
-- Lệnh thị giá (MP) chỉ có trong phiên khớp liên tục. Ngoài phiên liên tục dùng ato/atc hoặc limit.
+- Lệnh thị giá (MP) chỉ có trong phiên khớp liên tục — server CHẶN MP ngay từ bước xem trước khi sàn xác nhận đang phiên ATO/ATC (lỗi 400, gợi ý đặt LO thay). Ngoài phiên liên tục dùng ato/atc hoặc limit.
 - Cổ phiếu mua về tài khoản sau T+2 (hai ngày giao dịch) — bán được khi cổ phiếu về. Tiền bán về sau T+2.
   sellableQty trong balance là số bán được ngay; cổ phiếu chờ về chưa bán được.
   loans trả warnings khi khoản vay sắp đáo hạn (≤7 ngày) hoặc QUÁ HẠN — quá hạn chịu lãi phạt cao và có thể bị force sell, phải nhắc user xử lý ngay. User dùng margin mà hỏi "có nên giữ tiếp không" thì luôn đọc loans trước đã.

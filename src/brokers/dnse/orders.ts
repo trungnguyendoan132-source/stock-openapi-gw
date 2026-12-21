@@ -16,7 +16,7 @@ import type { PreparedOrder } from '../../orders.ts';
 import { loanPackages, orderStatus, pickCashPackage, sideOf } from './account.ts';
 import { searchListing } from './listing.ts';
 import { DnseError } from './errors.ts';
-import { asRow, numOf, str, type MarketCtx as Ctx, vnd } from './market.ts';
+import { asRow, liveSession, numOf, str, type MarketCtx as Ctx, vnd } from './market.ts';
 
 const MARKET = 'STOCK';
 
@@ -163,6 +163,23 @@ export async function validateDnseOrder(
 ): Promise<{ ceiling: number | null; floor: number | null; reference: number | null } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
+
+  // MP chỉ hợp lệ trong khớp liên tục — sàn từ chối MP trong phiên định kỳ ATO/ATC.
+  // Chặn CHỈ KHI sàn tự xác nhận qua trading-session live (10=ATO, 30=ATC) — không đoán
+  // theo đồng hồ server (nghỉ lễ, lệch giờ). Tra phiên lỗi → bỏ qua: DNSE tự từ chối MP
+  // sai phiên với lỗi của họ, còn ta tránh chặn oan lệnh đúng.
+  if (order.type === 'market') {
+    let live: Awaited<ReturnType<typeof liveSession>> = null;
+    try {
+      live = await liveSession(ctx);
+    } catch {
+      live = null;
+    }
+    const phase = live?.sessionId === '10' ? 'ATO' : live?.sessionId === '30' ? 'ATC' : null;
+    if (phase !== null) {
+      throw new InputError(`Lệnh MP không được chấp nhận trong phiên khớp định kỳ ${phase} — sàn chỉ nhận lệnh ${phase} và LO trong khung này. Đặt LO (hoặc lệnh ${phase}) thay thế, hoặc chờ phiên khớp liên tục. Không gửi lệnh.`);
+    }
+  }
   let band: { ceiling: number | null; floor: number | null; reference: number | null } | null = null;
   if (order.type === 'limit' && isPrice(order.price)) {
     band = await priceBand(ctx, order.code);

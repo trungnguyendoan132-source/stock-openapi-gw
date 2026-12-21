@@ -13,6 +13,7 @@ import { OrderLog } from '../src/audit.ts';
 import { createApp } from '../src/app.ts';
 import { statusWord } from '../src/brokers/dnse/account.ts';
 import { type Call, bearer, currentConsent, dnseOnly, FAKE_ACCOUNT, FAKE_API_KEY, FakeDnse, fakeDnseDeps, seedOrderPipeline, vnOrderRow } from './helpers.ts';
+import { resetLiveSessionCache } from '../src/brokers/dnse/market.ts';
 
 const ORDERS = `/accounts/${FAKE_ACCOUNT}/orders`;
 
@@ -410,4 +411,56 @@ test('expected-price lỗi/rỗng: xem trước ato vẫn bình thường, khôn
   assert.equal(r.status, 200, 'lỗi expected-price không được chặn xem trước');
   const body = await r.json() as Record<string, unknown>;
   assert.equal(body.auction, undefined);
+});
+
+// ── Chặn lệnh MP trong phiên khớp định kỳ (quy tắc sàn) ──
+
+function stubTradingSession(fake: FakeDnse, sessionId: string) {
+  fake.stub('/market/trading-session', {
+    body: { tradingSessions: [{ marketId: 'STO', boardId: 'G1', tradingSessionId: sessionId, time: 'x' }] },
+  });
+}
+
+test('MP bị chặn khi sàn đang phiên ATO (sessionId 10) — gợi ý đúng thay thế', async () => {
+  resetLiveSessionCache();
+  const { post, fake } = setup();
+  stubTradingSession(fake, '10');
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
+  assert.equal(r.status, 400);
+  const body = await r.json() as { error: string };
+  assert.match(body.error, /phiên khớp định kỳ ATO/);
+  assert.match(body.error, /Đặt LO/);
+});
+
+test('MP bị chặn khi sàn đang phiên ATC (sessionId 30)', async () => {
+  resetLiveSessionCache();
+  const { post, fake } = setup();
+  stubTradingSession(fake, '30');
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
+  assert.equal(r.status, 400);
+  assert.match((await r.json() as { error: string }).error, /ATC/);
+});
+
+test('MP vẫn qua khi phiên khớp liên tục (sessionId 40)', async () => {
+  resetLiveSessionCache();
+  const { post, fake } = setup();
+  stubTradingSession(fake, '40');
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+});
+
+test('LO không bị chặn trong phiên ATO — chỉ MP mới cấm', async () => {
+  resetLiveSessionCache();
+  const { post, fake } = setup();
+  stubTradingSession(fake, '10');
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 26000 });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+});
+
+test('không tra được phiên (endpoint lỗi) → MP không bị chặn oan, DNSE tự quyết', async () => {
+  resetLiveSessionCache();
+  const { post, fake } = setup();
+  fake.stub('/market/trading-session', { status: 500, body: {} });
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'market' });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
 });
