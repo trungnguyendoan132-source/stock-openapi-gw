@@ -43,6 +43,7 @@ const checks = [
   ['GET', '/api/balance'],
   ['GET', '/api/loans'],
   ['GET', '/api/rights'],
+  ['GET', '/api/orders/stop'],
   ['GET', '/api/otp'],
 ];
 
@@ -65,6 +66,10 @@ for (const [method, path] of checks) {
   }
   if (path === '/api/analyze/market' && r.status === 200) {
     console.log(`     regime: ${r.json.regime} — ${r.json.regimeDetail}`);
+  }
+  if (path === '/api/orders/stop' && r.status === 200) {
+    const orders = r.json.orders ?? [];
+    console.log(`     lệnh STOP: ${orders.length} (chờ kích hoạt: ${orders.filter((o) => o.statusWord === 'open').length})`);
   }
   if (path === '/api/otp' && r.status === 200) {
     console.log(`     trading token: ${r.json.valid ? 'còn hạn tới ' + r.json.expiresAt : 'chưa có (giao dịch cần otp-verify)'}`);

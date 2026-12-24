@@ -322,6 +322,8 @@ export interface OrderRow {
   /** Mã lỗi khi lệnh bị từ chối (trường "error" của DNSE) — null với lệnh bình thường.
    * Đây là lý do duy nhất trả lời được "tại sao lệnh bị reject" */
   error?: string | null;
+  /** Trạng thái chuẩn hóa — chỉ có ở /api/history (orders/open diễn giải bằng canAmend/canCancel/note) */
+  statusWord?: OrderStatusWord;
   /** Các trường diễn giải lệnh mở — chỉ có ở /api/orders/open */
   marketPrice?: number | null;
   distancePct?: number | null;

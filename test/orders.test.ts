@@ -314,9 +314,15 @@ test('order-status: DNSE từ chối (4xx) thì notFound; lỗi mạng thì khô
 
 // ── Lịch sử lệnh ─────────────────────────────────────
 
-test('history đổi yyyyMMdd sang ISO và gọi orders/history', async () => {
+test('history đổi yyyyMMdd sang ISO, gọi orders/history và diễn giải statusWord + summary', async () => {
   const { get, fake } = setup(['balance']);
-  fake.stub(`/accounts/${FAKE_ACCOUNT}/orders/history`, { body: { data: [vnOrderRow('111', 'HPG')] } });
+  const rows = [
+    vnOrderRow('111', 'HPG', { orderStatus: 'filled', side: 'NB' }),
+    vnOrderRow('112', 'HPG', { orderStatus: 'rejected', side: 'NS', fillQuantity: 0, leaveQuantity: 100, error: '010232' }),
+    vnOrderRow('113', 'VNM', { orderStatus: 'cancelled', fillQuantity: 0, leaveQuantity: 100 }),
+    vnOrderRow('114', 'HPG', { orderStatus: 'partiallyFilled', fillQuantity: 40, leaveQuantity: 60 }),
+  ];
+  fake.stub(`/accounts/${FAKE_ACCOUNT}/orders/history`, { body: { data: rows } });
   const r = await get('/api/history?from=20261201&to=20261221');
   if (r.status !== 200) {
     // route history có thể khác — ghi nhận để kiểm tra
@@ -324,6 +330,11 @@ test('history đổi yyyyMMdd sang ISO và gọi orders/history', async () => {
   }
   const body: any = await r.json();
   assert.equal(body.orders[0].orderNo, '111');
+  assert.deepEqual(body.orders.map((o: any) => [o.orderNo, o.statusWord]), [
+    ['111', 'filled'], ['112', 'rejected'], ['113', 'canceled'], ['114', 'partial'],
+  ]);
+  assert.equal(body.orders[1].error, '010232', 'lệnh reject kèm lý do');
+  assert.deepEqual(body.summary, { total: 4, byStatus: { filled: 1, rejected: 1, canceled: 1, partial: 1 } });
   const url = new URL(fake.apiCalls('/accounts/0001234567/orders/history')[0].url);
   assert.equal(url.searchParams.get('from'), '2026-12-01');
   assert.equal(url.searchParams.get('to'), '2026-12-21');

@@ -396,8 +396,13 @@ export async function orderHistory(ctx: Ctx, q: { from?: string; to?: string }, 
     method: 'GET', path: `/accounts/${acc}/orders/history`,
     query: { marketType: MARKET, from: iso(from), to: iso(to), pageIndex: '0', pageSize: '200' },
   });
-  const orders = rows(r, 'data', 'orders').map(orderRowOf).filter((o): o is OrderRow => o !== null);
-  return { from, to, orders, truncated: orders.length >= 200 };
+  const raw = rows(r, 'data', 'orders').map(orderRowOf).filter((o): o is OrderRow => o !== null);
+  // Diễn giải trạng thái thô của DNSE (pendingNew/filled/rejected/expired…) thành statusWord chuẩn hóa
+  // + đếm theo trạng thái để agent trả lời "khoảng này có mấy lệnh bị từ chối" không phải tự dò từng dòng
+  const orders = raw.map((o) => ({ ...o, statusWord: statusWord(o.status) }));
+  const byStatus: Record<string, number> = {};
+  for (const o of orders) byStatus[o.statusWord!] = (byStatus[o.statusWord!] ?? 0) + 1;
+  return { from, to, orders, summary: { total: orders.length, byStatus }, truncated: raw.length >= 200 };
 }
 
 // ── Chi tiết một lệnh ────────────────────────────────
