@@ -78,6 +78,15 @@ test('fill.status đủ các trạng thái kể cả replaced của cancel-repla
   assert.match(text, /cancel-replace|HỦY-THAY/i, 'giải thích cơ chế sửa lệnh của DNSE');
 });
 
+test('guide nhắc trường error cho lệnh bị từ chối — lý do reject chảy tới agent', () => {
+  assert.match(text, /trường error là mã lỗi sàn\/DNSE/);
+  assert.match(text, /"error" khi bị từ chối/);
+  assert.doesNotMatch(text, /fill\.reason|reason có lý do/);
+  const client = readFileSync(new URL('../src/client-script.ts', import.meta.url), 'utf8');
+  assert.match(client, /fill\.error có mã lỗi/);
+  assert.doesNotMatch(client, /fill\.reason/);
+});
+
 test('luật số lượng và kiểu lệnh: hỏi trước khi xem trước, không đoán', () => {
   assert.match(rules, /không nói số lượng thì bắt buộc hỏi/);
   assert.match(rules, /không nói kiểu lệnh[\s\S]{0,100}bắt buộc hỏi/);

@@ -319,6 +319,9 @@ export interface OrderRow {
   time: string | null;
   /** Lệnh gốc của sửa/hủy (cancel-replace của DNSE) */
   originalOrderNo: string | null;
+  /** Mã lỗi khi lệnh bị từ chối (trường "error" của DNSE) — null với lệnh bình thường.
+   * Đây là lý do duy nhất trả lời được "tại sao lệnh bị reject" */
+  error?: string | null;
   /** Các trường diễn giải lệnh mở — chỉ có ở /api/orders/open */
   marketPrice?: number | null;
   distancePct?: number | null;
@@ -389,4 +392,6 @@ export interface OrderStatusResult {
   price?: number | null;
   /** Giờ đặt HHMMSS theo giờ VN — diễn giải tuổi lệnh chờ khớp */
   time?: string | null;
+  /** Mã lỗi khi lệnh bị từ chối — lý do duy nhất trả lời "tại sao bị reject" */
+  error?: string | null;
 }

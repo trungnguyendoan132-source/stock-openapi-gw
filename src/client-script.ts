@@ -327,7 +327,7 @@ def buy(code, qty, price=None, confirm=False, order_type=None, wait=20):
     confirm=False chỉ xem trước, lệnh không đi. Chỉ confirm=True sau khi user duyệt xem trước.
     Tiếp nhận xong server chờ khớp tối đa wait giây (mặc định 20, 0~45) rồi mới đáp. Khớp hết thì đáp ngay.
     Trong lúc chờ không gửi lại lệnh. wait=0 chỉ kiểm nhanh vài giây.
-    fill.status: filled, partial, open, notFound, unknown, rejected (bị từ chối sau tiếp nhận, fill.reason có lý do).
+    fill.status: filled, partial, open, notFound, unknown, rejected (bị từ chối sau tiếp nhận, fill.error có mã lỗi sàn/DNSE).
     Đặt/sửa/hủy lệnh cần trading token còn hạn (otp-status). Xem trước thì không cần."""
     return _order("buy", code, qty, price, confirm, order_type, wait)
 

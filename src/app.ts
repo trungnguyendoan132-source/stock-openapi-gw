@@ -972,14 +972,17 @@ export function createApp(deps: Deps) {
     const liveOp = opOf(c, 'analyze', 'liveSession');
     requireAnyPermission(c.get('user'), ORDER_VIEW);
     const result = await op(ctx(c), c.req.param('orderNo'), c.req.query('code') ?? '');
-    // Lệnh còn mở thì diễn giải như orders/open: agent poll endpoint này sau khi đặt
-    // và cần biết có nên tiếp tục chờ không — khoảng cách giá + cờ sửa/hủy, best-effort.
-    if (result.status === 'open' || result.status === 'partial') {
+    // Diễn giải mọi trạng thái — lệnh còn mở cần khoảng cách giá để quyết định chờ/sửa/hủy,
+    // lệnh bị từ chối/hết hạn cần lý do và hướng xử lý tiếp theo. Best-effort.
+    if (result.status !== null) {
+      const alive = result.status === 'open' || result.status === 'partial';
       let marketPrice: number | null = null;
-      try {
-        marketPrice = (await infoOp(ctx(c), result.code)).price ?? null;
-      } catch {
-        marketPrice = null;
+      if (alive) {
+        try {
+          marketPrice = (await infoOp(ctx(c), result.code)).price ?? null;
+        } catch {
+          marketPrice = null;
+        }
       }
       let auctionPhase: 'ATO' | 'ATC' | null = null;
       try {
@@ -994,6 +997,7 @@ export function createApp(deps: Deps) {
         {
           orderNo: result.orderNo, code: result.code, side: result.side ?? null, status: result.status,
           orderQty: result.orderQty, orderPrice: result.price ?? null, filledQty: result.filledQty, time: result.time ?? null,
+          error: result.error ?? null,
         },
         marketPrice, nowMinutes,
       );

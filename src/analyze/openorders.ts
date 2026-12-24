@@ -15,6 +15,8 @@ export interface OpenOrderLike {
   filledQty: number | null;
   /** Giờ đặt HHMMSS theo giờ VN */
   time: string | null;
+  /** Mã lỗi sàn khi lệnh bị từ chối — lý do duy nhất trả lời được "tại sao reject" */
+  error?: string | null;
 }
 
 export interface OpenOrderEnrichment {
@@ -68,6 +70,14 @@ export function interpretOpenOrder(row: OpenOrderLike, marketPrice: number | nul
   }
 
   const parts: string[] = [];
+  // Lệnh đã chết thì khoảng cách giá/tiến độ không còn nghĩa — agent cần biết TẠI SAO và làm gì tiếp
+  if (row.status === 'rejected') {
+    parts.push(`lệnh bị từ chối${row.error ? ` — mã lỗi sàn/DNSE: ${row.error}` : ''} — không còn hiệu lực và không cần hủy. Thường do sức mua/sức bán không đủ, giá ngoài biên, hoặc hạn mức; đọc kỹ mã lỗi (tra trên tài liệu DNSE hoặc hỏi user) rồi sửa điều kiện trước khi đặt lại`);
+  } else if (row.status === 'expired' || row.status === 'doneForDay') {
+    parts.push('lệnh đã hết hạn theo phiên — không còn hiệu lực, muốn giao dịch tiếp phải đặt lệnh mới');
+  } else if (row.status === 'canceled') {
+    parts.push('lệnh đã hủy — không còn hiệu lực');
+  }
   if (fillPct !== null && fillPct > 0 && fillPct < 100) {
     parts.push(`đã khớp ${fillPct}% (${(row.filledQty ?? 0).toLocaleString('vi-VN')}/${(row.orderQty ?? 0).toLocaleString('vi-VN')}cp), phần còn lại đang chờ`);
   }

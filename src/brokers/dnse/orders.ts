@@ -368,8 +368,10 @@ export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, ti
           }
         }
         if (last === null) return { status: 'unknown', error: 'Chưa kiểm tra được khớp trong thời gian yêu cầu. Lệnh đã tiếp nhận — dùng order-status kiểm tra lại.' };
-        const { status, filledQty, remainingQty, filledPrice, brokerStatus } = last;
-        return { status, filledQty, remainingQty, filledPrice, source: 'poll', brokerStatus };
+        const { status, filledQty, remainingQty, filledPrice, brokerStatus, error } = last;
+        // error là mã lỗi sàn trả khi từ chối lệnh — lý do duy nhất trả lời được "tại sao bị reject",
+        // bắt buộc mang theo đúng lúc này chứ không bắt agent tự tra lại
+        return { status, filledQty, remainingQty, filledPrice, source: 'poll', brokerStatus, ...(error ? { error } : {}) };
       },
       close: () => {},
     };

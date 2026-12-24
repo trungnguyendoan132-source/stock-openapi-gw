@@ -113,6 +113,43 @@ test('order-status đọc trực tiếp GET /accounts/{acc}/orders/{id}', async 
   assert.ok('distancePct' in body && 'marketPrice' in body && 'amendNote' in body, 'đủ bộ khóa diễn giải');
 });
 
+test('lệnh bị từ chối: trường error của DNSE chảy vào order-status, danh sách và fill poll', async () => {
+  const { get, post, otp, fake } = setup(['buy', 'balance']);
+  await otp();
+  // order-status trực tiếp — error phải có mặt
+  fake.stub(`${ORDERS}/888`, { body: vnOrderRow('888', 'HPG', { orderStatus: 'rejected', fillQuantity: 0, leaveQuantity: 0, error: '010232' }) });
+  const st: any = await (await get('/api/orders/888?code=HPG')).json();
+  assert.equal(st.status, 'rejected');
+  assert.equal(st.error, '010232', 'mã lỗi sàn chảy vào tra cứu đơn lẻ');
+  assert.ok(st.note?.includes('010232'), 'note phải dẫn mã lỗi reject — không phải khoảng cách giá vô nghĩa: ' + st.note);
+  assert.ok(st.note?.includes('từ chối'), 'note phải nói rõ lệnh đã bị từ chối: ' + st.note);
+  assert.equal(st.canAmend, false);
+  assert.equal(st.canCancel, false, 'lệnh đã chết không hủy được nữa');
+  // fill poll sau đặt lệnh: pipeline mặc định đặt thành công id 123456 — override status thành rejected+error.
+  // (stub prefix dài hơn thắng function stub của pipeline cho riêng đường này, POST đặt lệnh vẫn nguyên)
+  fake.stub(`${ORDERS}/123456`, { body: vnOrderRow('123456', 'HPG', { orderStatus: 'rejected', fillQuantity: 0, leaveQuantity: 0, error: '010232' }) });
+  const r = await post('/api/orders/buy', { code: 'HPG', qty: 100, type: 'limit', price: 25000, confirm: true, waitSec: 0 });
+  const body: any = await r.json();
+  assert.equal(body.fill?.status, 'rejected', JSON.stringify(body).slice(0, 300));
+  assert.equal(body.fill?.error, '010232', 'lý do reject phải đi cùng fill ngay sau đặt — không bắt agent tra lại');
+  // danh sách lệnh: dùng function stub đầy đủ để không đè mất POST handler của pipeline
+  fake.stub(ORDERS, (call: { url: string; body: Record<string, unknown> }) => {
+    const path = new URL(call.url).pathname;
+    if (path === ORDERS && Object.keys(call.body).length > 0) return { body: { id: '123456' } };
+    if (path.endsWith('/orders')) return { body: { orders: [vnOrderRow('888', 'HPG', { orderStatus: 'rejected', fillQuantity: 0, leaveQuantity: 0, error: '010232' })] } };
+    return { body: vnOrderRow('123456', 'HPG') };
+  });
+  const filled: any = await (await get('/api/orders/filled')).json();
+  assert.equal(filled.orders.length, 0, 'rejected không phải khớp');
+  const open: any = await (await get('/api/orders/open')).json();
+  assert.equal(open.orders.length, 0, 'rejected đã kết thúc — không còn mở');
+  // history là nơi xem lệnh reject cũ — orderRowOf dùng chung phải mang error
+  fake.stub(`${ORDERS}/history`, { body: { orders: [vnOrderRow('888', 'HPG', { orderStatus: 'rejected', fillQuantity: 0, leaveQuantity: 0, error: '010232' })] } });
+  const hist: any = await (await get('/api/history')).json();
+  const row = hist.orders.find((o: any) => o.orderNo === '888');
+  assert.equal(row?.error, '010232', 'lệnh reject trong history phải kèm lý do — nếu không agent không trả lời được "tại sao bị từ chối": ' + JSON.stringify(row));
+});
+
 test('order-status: DNSE từ chối (4xx) thì notFound; lỗi mạng thì không phải notFound', async () => {
   const { get, fake } = setup(['buy']);
   fake.stub(`${ORDERS}/404xxx`, { status: 404, body: { status: 'error', code: 'OA-404', message: 'not found' } });

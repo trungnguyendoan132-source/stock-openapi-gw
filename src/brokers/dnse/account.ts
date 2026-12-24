@@ -248,6 +248,7 @@ function orderRowOf(row: Record<string, unknown>): OrderRow | null {
     remainingQty: numOf(row, 'leaveQuantity', 'remainingQty') ?? (orderQty !== null && filledQty !== null ? orderQty - filledQty : null),
     time: str(row.createdDate)?.slice(11, 19).replace(/:/g, '') ?? null,
     originalOrderNo: null,
+    error: str(row.error) || null,
   };
 }
 
@@ -356,6 +357,7 @@ export async function orderStatus(ctx: Ctx, orderNo: string, _code: string): Pro
     filledPrice: numOf(row, 'averagePrice', 'avgPrice', 'filledPrice') || null,
     price: numOf(row, 'price') || null,
     time: hhmmssOf(str(row.createdDate) ?? str(row.createdTime) ?? str(row.time)),
+    error: str(row.error) || null,
   };
 }
 
