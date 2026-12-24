@@ -54,11 +54,14 @@ Lệnh (kết quả in ra JSON):
                                                           chờ khớp tối đa --wait giây (mặc định 20, 0~45). 0 = chỉ kiểm nhanh
   python3 stock_openapi_gw.py sell HPG 100 [giá] [--confirm] [--wait 20]   bán (giống mua)
   python3 stock_openapi_gw.py orders                      lệnh chưa khớp (đang chờ)
+  python3 stock_openapi_gw.py orders-stop                 lệnh STOP có điều kiện hôm nay (chờ kích hoạt/đã kích hoạt/thất bại/hết hạn)
   python3 stock_openapi_gw.py fills                       lệnh đã khớp hôm nay
   python3 stock_openapi_gw.py fills --date 20261201       khớp ngày đó
   python3 stock_openapi_gw.py order-status 123456 HPG     trạng thái một lệnh (mã lệnh, mã CK)
   python3 stock_openapi_gw.py cancel 123456 HPG [số lượng] [--confirm]
                                                           xem trước hủy lệnh (không có số lượng hoặc 0 = toàn bộ phần còn lại)
+  python3 stock_openapi_gw.py cancel 555 HPG --category stop [--confirm]
+                                                          hủy lệnh STOP có điều kiện (chỉ khi đang chờ kích hoạt; DNSE không sửa được STOP)
   python3 stock_openapi_gw.py modify 123456 HPG số_lượng giá [--confirm]
                                                           xem trước sửa lệnh (giá mới đồng; DNSE sửa theo cơ chế hủy-thay:
                                                           lệnh cũ bị hủy, lệnh mới nhận mã lệnh mới — số lượng là số lượng lệnh mới)
@@ -356,6 +359,12 @@ def open_orders():
     return _call("GET", "/orders/open")
 
 
+def stop_orders():
+    """Lệnh STOP có điều kiện hôm nay: trạng thái chờ kích hoạt/đã kích hoạt/hủy/thất bại/hết hạn
+    kèm stopPrice, conditionOperator, durationDateTime, note, canCancel"""
+    return _call("GET", "/orders/stop")
+
+
 def fills(date=None):
     """Lệnh đã khớp: không date hoặc hôm nay thì khớp hôm nay, ngày quá khứ (YYYYMMDD) thì khớp ngày đó"""
     return _call("GET", "/orders/filled" + _query([("date", date)]))
@@ -366,10 +375,14 @@ def order_status(order_no, code):
     return _call("GET", "/orders/" + _q(order_no) + _query([("code", code)]))
 
 
-def cancel(order_no, code, qty=0, confirm=False):
+def cancel(order_no, code, qty=0, confirm=False, category=None):
     """Hủy lệnh. qty 0 = toàn bộ khối lượng còn lại. confirm=False chỉ xem trước.
-    DNSE không hủy từng phần: hủy là hết lệnh. Kết quả có orderNo của lệnh đã hủy"""
+    DNSE không hủy từng phần: hủy là hết lệnh. Kết quả có orderNo của lệnh đã hủy.
+    category="stop": hủy lệnh STOP có điều kiện (chỉ khi đang chờ kích hoạt — xem orders-stop).
+    DNSE không sửa được lệnh STOP."""
     body = {"orderNo": str(order_no), "code": str(code), "qty": int(qty)}
+    if category is not None:
+        body["category"] = category
     if confirm:
         body["confirm"] = True
     return _call("POST", "/orders/cancel", body)
@@ -430,6 +443,7 @@ _OPTIONS = {
     "--stop-price": ("buy", "sell"),
     "--condition": ("buy", "sell"),
     "--gtd": ("buy", "sell"),
+    "--category": ("cancel",),
     "--count": ("chart", "index"),
     "--days": ("investors",),
     "--date": ("chart", "index", "fills"),
@@ -537,13 +551,15 @@ def _run(cmd, rest, opts):
                       stop_price, opts.get("--condition"), opts.get("--gtd"))
     if cmd == "orders" and not rest:
         return open_orders()
+    if cmd == "orders-stop" and not rest:
+        return stop_orders()
     if cmd == "fills" and not rest:
         return fills(date)
     if cmd == "order-status" and len(rest) == 2:
         return order_status(rest[0], rest[1])
     if cmd == "cancel" and len(rest) in (2, 3):
         (qty,) = _ints(rest[2:] or ["0"], "cancel 123456 HPG 100")
-        return cancel(rest[0], rest[1], qty, confirm)
+        return cancel(rest[0], rest[1], qty, confirm, opts.get("--category"))
     if cmd == "modify" and len(rest) == 4:
         qty, price = _ints(rest[2:], "modify 123456 HPG 100 26000")
         return modify(rest[0], rest[1], qty, price, confirm)

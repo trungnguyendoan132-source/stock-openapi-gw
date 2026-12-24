@@ -16,7 +16,7 @@
 import { InputError, isPrice, parseConfirm, type AmendAction, type OrderInput } from '../../input.ts';
 import type { OrderSession } from '../ops.ts';
 import type { PreparedOrder } from '../../orders.ts';
-import { loanPackages, orderStatus, pickCashPackage, sideOf, type LoanPackage } from './account.ts';
+import { loanPackages, orderStatus, pickCashPackage, sideOf, stopOrders, type LoanPackage } from './account.ts';
 import { searchListing } from './listing.ts';
 import { DnseError } from './errors.ts';
 import { asRow, liveSession, numOf, stockChart, str, tradingRestrictions, type MarketCtx as Ctx, vnd } from './market.ts';
@@ -442,6 +442,14 @@ export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown, lo
   if (!/^\d{1,20}$/.test(orderNo)) throw new InputError('orderNo là mã lệnh số mà DNSE trả về khi đặt (trường id).');
   const code = String(b.code ?? '').trim().toUpperCase();
   if (!code) throw new InputError('code là mã chứng khoán của lệnh gốc (ví dụ HPG).');
+  // category: mặc định NORMAL; 'stop' là lệnh STOP có điều kiện (sổ riêng, chỉ hủy được khi đang chờ kích hoạt)
+  const category = b.category;
+  if (category !== undefined && category !== null && category !== 'normal' && category !== 'stop') {
+    throw new InputError("category phải là 'normal' (mặc định) hoặc 'stop'.");
+  }
+  if (category === 'stop' && action === 'modify') {
+    throw new InputError('DNSE không hỗ trợ sửa lệnh STOP — hủy lệnh STOP rồi đặt lại với điều kiện mới. Chưa gửi gì.');
+  }
   let qty = 0;
   let price: number | null = null;
   if (action === 'modify') {
@@ -458,6 +466,42 @@ export async function amendOrder(ctx: Ctx, action: AmendAction, raw: unknown, lo
     qty = q;
   }
   parseConfirm(b.confirm);
+
+  if (category === 'stop') {
+    if (qty > 0) throw new InputError('Hủy lệnh STOP là hủy toàn bộ lệnh — bỏ qty hoặc để 0. Chưa gửi gì.');
+    const list = await stopOrders(ctx);
+    const target = list.orders.find((o) => o.orderNo === orderNo && o.code.toUpperCase() === code);
+    if (!target) {
+      throw new InputError(`Không tìm thấy lệnh STOP ${orderNo} của mã ${code} trong sổ lệnh STOP hôm nay. Kiểm tra lại bằng orders-stop. Chưa gửi gì.`);
+    }
+    if (!target.canCancel) {
+      throw new InputError(`Lệnh STOP ${orderNo} không còn ở trạng thái chờ kích hoạt (${target.status ?? target.statusWord}) nên không hủy được: ${target.note}. Chưa gửi gì.`);
+    }
+    const summary = {
+      action, category: 'stop', orderNo, code, qty: 0, price: null, mode: ctx.user.mode,
+      target: { status: target.status, stopPrice: target.stopPrice, conditionOperator: target.conditionOperator, orderQty: target.orderQty, durationDateTime: target.durationDateTime },
+    };
+    return {
+      summary,
+      preview: () => ({
+        message: `Chưa hủy — xác nhận thì lệnh STOP DNSE ${orderNo} (mã ${code}, ${target.note}) sẽ được hủy. Hủy lệnh STOP không phụ thuộc phiên. ${REAL} ${CONFIRM}`,
+      }),
+      duplicate: null,
+      log: { side: action, code, qty: 0, type: null, price: null, originalOrderNo: orderNo },
+      unknownMessage: AMEND_UNKNOWN_MSG,
+      send: async () => {
+        const acc = await ctx.client.accountNo(ctx.user.id, ctx.creds);
+        await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+          method: 'DELETE', path: `/accounts/${acc}/orders/${orderNo}`, query: { marketType: MARKET, orderCategory: 'STOP' }, trading: true, order: 'cancel',
+        });
+        return {
+          log: { orderNo },
+          reply: { orderNo, originalOrderNo: orderNo, category: 'stop' },
+          message: `DNSE đã tiếp nhận yêu cầu hủy lệnh STOP. Kiểm tra trạng thái bằng orders-stop (mã STOP ${orderNo}).`,
+        };
+      },
+    };
+  }
 
   const word = action === 'cancel' ? 'hủy' : 'sửa';
   const t = await orderStatus(ctx, orderNo, code);

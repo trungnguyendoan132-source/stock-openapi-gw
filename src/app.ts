@@ -938,6 +938,12 @@ export function createApp(deps: Deps) {
     return c.json(await op(ctx(c), q));
   });
 
+  api.get('/orders/stop', async (c) => {
+    const op = opOf(c, 'orders', 'stopOrders');
+    requireAnyPermission(c.get('user'), ORDER_VIEW);
+    return c.json(await op(ctx(c)));
+  });
+
   for (const side of ['buy', 'sell'] as const) {
     api.post(`/orders/${side}`, async (c) => {
       opOf(c, 'order', 'beginOrder'); // không có thì 501 trước cả xem trước

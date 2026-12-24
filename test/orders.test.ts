@@ -170,6 +170,102 @@ test('lệnh bị từ chối: trường error của DNSE chảy vào order-stat
   assert.equal(row?.error, '010232', 'lệnh reject trong history phải kèm lý do — nếu không agent không trả lời được "tại sao bị từ chối": ' + JSON.stringify(row));
 });
 
+test('orders-stop: sổ lệnh STOP ánh xạ trạng thái DNSE, giải thích và canCancel', async () => {
+  const { get, fake } = setup(['balance']);
+  const rows = [
+    vnOrderRow('601', 'HPG', { orderStatus: 'new', side: 'NS', fillQuantity: 0, leaveQuantity: 100, price: 23900, orderType: 'LO', stopPrice: 24000, conditionOperator: '<=', durationDateTime: '2027-01-15T15:00:00+07:00' }),
+    vnOrderRow('602', 'HPG', { orderStatus: 'activated', side: 'NS', fillQuantity: 0, leaveQuantity: 0, stopPrice: 25000, conditionOperator: '<=', durationDateTime: '2027-01-15T15:00:00+07:00' }),
+    vnOrderRow('603', 'VNM', { orderStatus: 'cancelledByRightsEvent', side: 'NB', orderType: 'MTL', price: 0, stopPrice: 27000, conditionOperator: '>=', durationDateTime: '2027-01-15T15:00:00+07:00' }),
+    vnOrderRow('604', 'HPG', { orderStatus: 'rejected', error: '020001', stopPrice: 24000, conditionOperator: '<=', durationDateTime: '2027-01-15T15:00:00+07:00' }),
+    vnOrderRow('605', 'HPG', { orderStatus: 'failed', stopPrice: 24000, conditionOperator: '<=', durationDateTime: '2027-01-15T15:00:00+07:00' }),
+    vnOrderRow('606', 'HPG', { orderStatus: 'expired', stopPrice: 24000, conditionOperator: '<=', durationDateTime: '2027-01-15T15:00:00+07:00' }),
+  ];
+  fake.stub(ORDERS, { body: { orders: rows } });
+  const r = await get('/api/orders/stop');
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body: any = await r.json();
+  const byId = (id: string) => body.orders.find((o: any) => o.orderNo === id);
+  assert.deepEqual(body.orders.map((o: any) => [o.orderNo, o.statusWord]), [
+    ['601', 'open'], ['602', 'activated'], ['603', 'canceled'], ['604', 'rejected'], ['605', 'failed'], ['606', 'expired'],
+  ]);
+  assert.equal(byId('601').canCancel, true, 'chờ kích hoạt thì hủy được');
+  assert.equal(byId('601').stopPrice, 24000);
+  assert.equal(byId('601').conditionOperator, '<=');
+  assert.equal(byId('601').side, 'sell');
+  assert.equal(byId('601').orderPrice, 23900);
+  assert.match(byId('601').note, /chờ kích hoạt/);
+  assert.match(byId('601').note, /24\.000/);
+  for (const id of ['602', '603', '604', '605', '606']) assert.equal(byId(id).canCancel, false, `${id} đã kết thúc — không hủy được`);
+  assert.match(byId('602').note, /ĐÃ KÍCH HOẠT/);
+  assert.match(byId('602').note, /lệnh thường/);
+  assert.match(byId('603').note, /sự kiện quyền/);
+  assert.match(byId('604').note, /020001/);
+  assert.match(byId('605').note, /THẤT BẠI/);
+  assert.match(byId('606').note, /hết hạn/);
+  const call = fake.apiCalls(ORDERS).find((c) => c.method === 'GET')!;
+  const u = new URL(call.url);
+  assert.equal(u.searchParams.get('orderCategory'), 'STOP');
+  assert.equal(u.searchParams.get('marketType'), 'STOCK');
+});
+
+test('hủy lệnh STOP: xem trước → DELETE orderCategory=STOP; chặn khi đã kích hoạt/không thấy; không sửa STOP', async () => {
+  const { post, otp, fake } = setup(['sell']);
+  await otp();
+  let status = 'new';
+  fake.stub(ORDERS, (call: { url: string; method: string; body: Record<string, unknown> }) => {
+    if (call.method === 'GET') {
+      return { body: { orders: [vnOrderRow('555', 'HPG', { side: 'NS', orderStatus: status, price: 23900, stopPrice: 24000, conditionOperator: '<=', durationDateTime: '2027-01-15T15:00:00+07:00' })] } };
+    }
+    return { body: {} };
+  });
+  // xem trước: chưa DELETE
+  const preview = await post('/api/orders/cancel', { orderNo: '555', code: 'HPG', category: 'stop' });
+  assert.equal(preview.status, 200, JSON.stringify(await preview.clone().json()));
+  const pb: any = await preview.json();
+  assert.equal(pb.preview, true);
+  assert.equal(pb.order.category, 'stop');
+  assert.equal(pb.order.target.stopPrice, 24000);
+  assert.match(pb.message, /lệnh STOP/);
+  assert.match(pb.message, /hủy/);
+  assert.equal(fake.apiCalls(ORDERS).filter((c) => c.method === 'DELETE').length, 0, 'xem trước chưa hủy');
+  // xác nhận: DELETE đúng query STOP
+  const confirmed = await post('/api/orders/cancel', { orderNo: '555', code: 'HPG', category: 'stop', confirm: true });
+  assert.equal(confirmed.status, 200, JSON.stringify(await confirmed.clone().json()));
+  const cb: any = await confirmed.json();
+  assert.equal(cb.outcome, 'accepted');
+  assert.equal(cb.orderNo, '555');
+  assert.equal(cb.category, 'stop');
+  const del = fake.apiCalls(ORDERS).filter((c) => c.method === 'DELETE');
+  assert.equal(del.length, 1);
+  const du = new URL(del[0].url);
+  assert.equal(du.pathname, `${ORDERS}/555`);
+  assert.equal(du.searchParams.get('orderCategory'), 'STOP');
+  assert.equal(du.searchParams.get('marketType'), 'STOCK');
+  // đã kích hoạt → không hủy được
+  status = 'activated';
+  const act = await post('/api/orders/cancel', { orderNo: '555', code: 'HPG', category: 'stop', confirm: true });
+  assert.equal(act.status, 400);
+  assert.match((await act.json() as { error: string }).error, /không còn ở trạng thái chờ kích hoạt/);
+  assert.equal(fake.apiCalls(ORDERS).filter((c) => c.method === 'DELETE').length, 1, 'không DELETE thêm');
+  // không tìm thấy
+  status = 'new';
+  const missing = await post('/api/orders/cancel', { orderNo: '999', code: 'HPG', category: 'stop' });
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json() as { error: string }).error, /Không tìm thấy lệnh STOP/);
+  // hủy STOP không nhận qty
+  const withQty = await post('/api/orders/cancel', { orderNo: '555', code: 'HPG', qty: 100, category: 'stop' });
+  assert.equal(withQty.status, 400);
+  assert.match((await withQty.json() as { error: string }).error, /toàn bộ/);
+  // sửa STOP không hỗ trợ
+  const mod = await post('/api/orders/modify', { orderNo: '555', code: 'HPG', qty: 100, price: 24000, category: 'stop', confirm: true });
+  assert.equal(mod.status, 400);
+  assert.match((await mod.json() as { error: string }).error, /không hỗ trợ sửa lệnh STOP/);
+  // category lạ
+  const bad = await post('/api/orders/cancel', { orderNo: '555', code: 'HPG', category: 'oco' });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json() as { error: string }).error, /category/);
+});
+
 test('order-status: DNSE từ chối (4xx) thì notFound; lỗi mạng thì không phải notFound', async () => {
   const { get, fake } = setup(['buy']);
   fake.stub(`${ORDERS}/404xxx`, { status: 404, body: { status: 'error', code: 'OA-404', message: 'not found' } });

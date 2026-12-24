@@ -240,6 +240,13 @@ test('schema /api/analyze/size trong guide khớp PositionSize thật', async ()
   assertSchemaMatches('/api/analyze/size', keys, 'PositionSize');
 });
 
+test('schema /api/orders/stop trong guide khớp StopOrderListResult thật', async () => {
+  const src = readFileSync(new URL('../src/brokers/results.ts', import.meta.url), 'utf8');
+  const keys = interfaceKeys(src, 'StopOrderListResult');
+  assert.ok(keys.length >= 2, `bóc được keys: ${keys}`);
+  assertSchemaMatches('/api/orders/stop', keys, 'StopOrderListResult');
+});
+
 test('mọi lệnh client dispatch được đều xuất hiện trong guide — chống trôi bảng lệnh', () => {
   const src = readFileSync(new URL('../src/client-script.ts', import.meta.url), 'utf8');
   // lệnh dispatch dạng cmd == "x" và cmd in ("buy","sell")

@@ -10,7 +10,7 @@ import type { AmendAction, AvailableQuery, ChartQuery, OrderInput, Query } from 
 import type { PreparedOrder } from '../orders.ts';
 import type {
   AvailableResult, BalanceResult, LoansResult, CorporateActionsResult, LoanPackageInfo, FillsOnResult, IndexChartResult, IndexInfoResult, OrderbookResult, OrderListResult, OrderStatusResult,
-  SearchStocksResult, StockChartResult, StockInfoResult, StockProfileResult,
+  SearchStocksResult, StockChartResult, StockInfoResult, StockProfileResult, StopOrderListResult,
 } from './results.ts';
 import type { OpCtx } from './types.ts';
 
@@ -67,6 +67,8 @@ export interface Ops<C = unknown> {
   openOrders: (ctx: OpCtx<C>) => Promise<OrderListResult>;
   filledOrders: (ctx: OpCtx<C>) => Promise<OrderListResult>;
   fillsOn: (ctx: OpCtx<C>, date: string) => Promise<FillsOnResult>;
+  /** Sổ lệnh STOP có điều kiện trong ngày (chờ kích hoạt/đã kích hoạt/hủy/thất bại/hết hạn) */
+  stopOrders: (ctx: OpCtx<C>) => Promise<StopOrderListResult>;
   /** orderNo: mã lệnh nguyên văn, code: mã chứng khoán nguyên văn (đọc mã lệnh trước) */
   orderStatus: (ctx: OpCtx<C>, orderNo: string, code: string) => Promise<OrderStatusResult>;
   available: (ctx: OpCtx<C>, q: AvailableQuery) => Promise<AvailableResult>;

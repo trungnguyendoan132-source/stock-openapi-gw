@@ -11,7 +11,7 @@ import { summarizeFills } from '../../analyze/fills.ts';
 
 import type { AvailableQuery } from '../../input.ts';
 import type {
-  AvailableResult, BalanceResult, FillRow, FillsOnResult, Holding, OrderListResult, OrderRow, OrderStatusResult, OrderStatusWord, LoanRow, LoansResult, CorporateActionEvent, CorporateActionsResult } from '../results.ts';
+  AvailableResult, BalanceResult, FillRow, FillsOnResult, Holding, OrderListResult, OrderRow, OrderStatusResult, OrderStatusWord, LoanRow, LoansResult, CorporateActionEvent, CorporateActionsResult, StopOrderListResult, StopOrderRow } from '../results.ts';
 import type { DnseClient } from './client.ts';
 import { DnseError, unreadable } from './errors.ts';
 import type { DnseCreds } from './index.ts';
@@ -271,6 +271,81 @@ export async function filledOrders(ctx: Ctx): Promise<OrderListResult> {
   const all = await ordersToday(ctx);
   const filled = all.filter((o) => statusWord(o.status) === 'filled' || statusWord(o.status) === 'partial');
   return { orders: filled, truncated: false, summary: summarizeFills(filled) };
+}
+
+// ── Lệnh STOP có điều kiện ──────────────────────────
+
+/** Trạng thái lệnh STOP theo spec DNSE: new, activated, cancelled, cancelledByRightsEvent, rejected, failed, expired */
+export function stopStatusWord(v: unknown): OrderStatusWord {
+  const s = (str(v) ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (s === 'new' || s === 'pending' || s === 'pendingnew') return 'open';
+  if (s === 'activated') return 'activated';
+  if (s === 'cancelled' || s === 'canceled' || s === 'cancelledbyrightsevent') return 'canceled';
+  if (s === 'rejected') return 'rejected';
+  if (s === 'failed') return 'failed';
+  if (s === 'expired') return 'expired';
+  return 'unknown';
+}
+
+/** Một dòng lệnh STOP (orderCategory=STOP): trường điều kiện + trạng thái + diễn giải cho agent */
+function stopOrderRowOf(row: Record<string, unknown>): StopOrderRow | null {
+  const orderNo = str(row.id) ?? (num(row.id) !== null ? String(num(row.id)) : null);
+  const code = str(row.symbol);
+  if (!orderNo || !code) return null;
+  const raw = str(row.orderStatus) ?? str(row.status) ?? null;
+  const sw = stopStatusWord(raw);
+  const stopPrice = numOf(row, 'stopPrice');
+  const conditionOperator = str(row.conditionOperator) ?? null;
+  const durationDateTime = str(row.durationDateTime) ?? null;
+  const orderQty = numOf(row, 'quantity', 'qty', 'orderQty');
+  const orderPrice = numOf(row, 'price', 'orderPrice');
+  const error = str(row.error) || null;
+  const priceText = stopPrice !== null ? `${stopPrice.toLocaleString('vi-VN')}đ` : '(?)';
+  const cond = `kích hoạt khi giá thị trường ${conditionOperator === '<=' ? 'nhỏ hơn hoặc bằng' : conditionOperator === '>=' ? 'lớn hơn hoặc bằng' : conditionOperator ?? '(?)'} ${priceText}${durationDateTime ? ` — hiệu lực đến ${durationDateTime} (GTD)` : ''}`;
+  let note: string;
+  switch (sw) {
+    case 'open':
+      note = `đang chờ kích hoạt — ${cond}; chưa có lệnh thường nào được sinh`; break;
+    case 'activated':
+      note = `ĐÃ KÍCH HOẠT — ${cond}; DNSE đã sinh lệnh thường (NORMAL) gửi lên sàn — theo dõi lệnh đó qua orders/fills/order-status của mã (mã lệnh khác mã STOP này)`; break;
+    case 'canceled':
+      note = `đã hủy${raw && /rights/i.test(raw) ? ' (tự động do sự kiện quyền của mã)' : ''} — không còn hiệu lực`; break;
+    case 'rejected':
+      note = `bị từ chối khi tạo${error ? ` — mã lỗi sàn/DNSE: ${error}` : ''} — không còn hiệu lực`; break;
+    case 'failed':
+      note = 'KÍCH HOẠT THẤT BẠI — điều kiện đã xảy ra nhưng không tạo/gửi được lệnh thường (thường do sức mua/bán hoặc phiên) — kiểm tra sức mua/bán rồi đặt lệnh thủ công'; break;
+    case 'expired':
+      note = `hết hạn GTD mà chưa kích hoạt${durationDateTime ? ` (${durationDateTime})` : ''} — đặt lại với durationDateTime mới nếu còn nhu cầu`; break;
+    default:
+      note = `trạng thái ${raw ?? 'không rõ'} — ${cond}`;
+  }
+  return {
+    orderNo,
+    code,
+    name: searchListing(code)?.name ?? null,
+    side: sideOf(row.side),
+    status: raw,
+    statusWord: sw,
+    orderQty,
+    orderPrice,
+    stopPrice,
+    conditionOperator,
+    durationDateTime,
+    error,
+    time: str(row.createdDate)?.slice(11, 19).replace(/:/g, '') ?? null,
+    note,
+    canCancel: sw === 'open',
+  };
+}
+
+/** GET /api/orders/stop: sổ lệnh STOP có điều kiện hôm nay (orderCategory=STOP) */
+export async function stopOrders(ctx: Ctx): Promise<StopOrderListResult> {
+  const acc = await accountNo(ctx);
+  const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
+    method: 'GET', path: `/accounts/${acc}/orders`, query: { marketType: MARKET, orderCategory: 'STOP', pageIndex: '0', pageSize: '100' },
+  });
+  const orders = rows(r, 'orders').map(stopOrderRowOf).filter((o): o is StopOrderRow => o !== null);
+  return { orders, truncated: orders.length >= 100 };
 }
 
 /** GET /api/orders/filled?date=: khớp theo ngày quá khứ qua orders/history */

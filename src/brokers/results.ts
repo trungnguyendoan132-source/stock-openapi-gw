@@ -372,7 +372,48 @@ export interface FillsOnResult {
 }
 
 /** Trạng thái lệnh chung */
-export type OrderStatusWord = 'open' | 'partial' | 'filled' | 'rejected' | 'canceled' | 'replaced' | 'notFound' | 'unknown';
+export type OrderStatusWord = 'open' | 'partial' | 'filled' | 'rejected' | 'canceled' | 'replaced' | 'notFound' | 'unknown'
+  /** Lệnh STOP đã kích hoạt — DNSE đã sinh lệnh thường (NORMAL) */
+  | 'activated'
+  /** Lệnh STOP kích hoạt thất bại — điều kiện xảy ra nhưng không tạo/gửi được lệnh thường */
+  | 'failed'
+  /** Lệnh STOP hết hạn GTD mà chưa kích hoạt */
+  | 'expired';
+
+/** Một lệnh STOP có điều kiện trong ngày — GET /api/orders/stop */
+export interface StopOrderRow {
+  orderNo: string;
+  code: string;
+  name: string | null;
+  /** "buy" | "sell" | null — chiều của lệnh thường sẽ sinh khi kích hoạt */
+  side: string | null;
+  /** Trạng thái nguyên văn của DNSE: new, activated, cancelled, cancelledByRightsEvent, rejected, failed, expired */
+  status: string | null;
+  /** Chuẩn hóa trạng thái STOP (open = đang chờ kích hoạt) */
+  statusWord: OrderStatusWord;
+  orderQty: number | null;
+  orderPrice: number | null;
+  /** Giá kích hoạt điều kiện (đồng) */
+  stopPrice: number | null;
+  /** "<=" hoặc ">=" — chiều so sánh giữa giá thị trường và stopPrice */
+  conditionOperator: string | null;
+  /** Thời điểm hết hiệu lực GTD (ISO 8601) */
+  durationDateTime: string | null;
+  /** Mã lỗi khi DNSE từ chối tạo lệnh STOP */
+  error?: string | null;
+  /** Giờ đặt HHMMSS */
+  time: string | null;
+  /** Diễn giải trạng thái + điều kiện kích hoạt bằng tiếng Việt */
+  note: string;
+  /** Hủy được ngay lúc này không — DNSE chỉ hủy lệnh STOP đang chờ kích hoạt (new) */
+  canCancel: boolean;
+}
+
+/** GET /api/orders/stop: sổ lệnh STOP có điều kiện trong ngày */
+export interface StopOrderListResult {
+  orders: StopOrderRow[];
+  truncated: boolean;
+}
 
 /** GET /api/orders/{orderNo}?code= */
 export interface OrderStatusResult {

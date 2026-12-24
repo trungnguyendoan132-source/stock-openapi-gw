@@ -16,7 +16,7 @@ export const FEATURE_COMMANDS: Record<Feature, readonly string[]> = {
   investors: ['investors'],
   analyze: ['analyze', 'market-scan', 'portfolio-scan', 'scan', 'size', 'session'],
   balance: ['balance', 'loans', 'rights'], cash: ['cash'], history: ['history'],
-  orders: ['orders', 'fills', 'order-status'], available: ['available', 'packages'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
+  orders: ['orders', 'fills', 'order-status', 'orders-stop'], available: ['available', 'packages'], order: ['buy', 'sell'], amend: ['cancel', 'modify'],
   otp: ['otp-status', 'otp-email', 'otp-verify', 'otp-smart'],
 };
 
@@ -298,11 +298,16 @@ fill.status sau khi chờ:
 
 ### Tra cứu và sửa/hủy lệnh
 python3 stock_openapi_gw.py orders                       lệnh chưa khớp đang chờ
+python3 stock_openapi_gw.py orders-stop                  lệnh STOP có điều kiện hôm nay (chờ kích hoạt/đã kích hoạt/thất bại/hết hạn)
 python3 stock_openapi_gw.py fills                        khớp hôm nay
 python3 stock_openapi_gw.py fills --date 20261201        khớp ngày đó
 python3 stock_openapi_gw.py order-status 123456 HPG      một lệnh (mã lệnh, mã CK)
 python3 stock_openapi_gw.py cancel 123456 HPG [--confirm]            xem trước hủy (hủy là hết lệnh — DNSE không hủy từng phần)
+python3 stock_openapi_gw.py cancel 555 HPG --category stop [--confirm]   xem trước hủy lệnh STOP có điều kiện (chỉ khi đang chờ kích hoạt)
 python3 stock_openapi_gw.py modify 123456 HPG 100 26000 [--confirm]  xem trước sửa giá
+
+QUAN TRỌNG về lệnh STOP (stop/stop-limit): sau khi đặt, lệnh nằm trong sổ lệnh STOP chứ không phải sổ lệnh thường — xem bằng orders-stop. Trạng thái (statusWord): "open" = đang chờ kích hoạt; "activated" = ĐÃ kích hoạt, DNSE đã sinh lệnh thường gửi sàn — lệnh thường đó mới hiện trong orders/fills/order-status (mã lệnh khác); "canceled" = đã hủy (raw cancelledByRightsEvent là bị hủy tự động do sự kiện quyền); "rejected" = bị từ chối khi tạo (đọc error); "failed" = kích hoạt thất bại (điều kiện đã xảy ra nhưng không gửi được lệnh thường — kiểm sức mua/bán rồi đặt tay); "expired" = hết hạn GTD mà chưa kích hoạt → đặt lại với durationDateTime mới.
+Hủy lệnh STOP: cancel ... --category stop — DNSE chỉ cho hủy khi lệnh đang chờ kích hoạt (canCancel=true trong orders-stop), không phụ thuộc phiên. DNSE KHÔNG sửa lệnh STOP (modify với category stop bị 400) — muốn đổi điều kiện thì hủy rồi đặt lại. order-status không dùng cho lệnh STOP — xem orders-stop.
 
 QUAN TRỌNG về sửa lệnh (modify): DNSE sửa theo cơ chế HỦY-THAY (cancel-replace):
 - Lệnh cũ bị hủy, lệnh mới được tạo với orderNo MỚI (trong kết quả). Lệnh mới mất ưu tiên thời gian trên sổ.
@@ -393,12 +398,14 @@ GET  /api/history?from=&to=       → lịch sử lệnh — lệnh bị từ ch
 GET  /api/orders/open             → {"orders": [...]} — mỗi lệnh kèm diễn giải: marketPrice (giá thị trường hiện tại), distancePct (% còn cách giá đặt theo hướng chưa khớp — dương là chưa tới giá, âm là thị trường đã vượt qua giá đặt), fillPct (% đã khớp), openMinutes (phút đã chờ), note (tiếng Việt gộp tình hình). Dùng để quyết định giữ/sửa/hủy: distancePct xa + chờ lâu thì cân nhắc sửa giá hoặc hủy trước khi hết phiên (lệnh ngày tự hết hạn cuối phiên). canAmend/canCancel cho biết sửa/hủy được NGAY LÚC NÀY không — false trong phiên khớp định kỳ ATO/ATC của HOSE/HNX (UPCOM không có khớp định kỳ nên luôn được), khi false thì amendNote nói rõ lý do và khung giờ phải chờ; đọc cờ này trước khi định sửa/hủy thay vì thử rồi mới biết sàn từ chối
 GET  /api/orders/filled[?date=]   → khớp — kèm "summary": bySymbol là khớp gom theo mã+chiều (qty/valueVnd/avgPrice bình quân/fills), totalBuyVnd/totalSellVnd/netBuyVnd toàn phiên — trả lời "hôm nay đã giao dịch gì" ngay không cần cộng tay; summary là giá trị khớp danh nghĩa KHÔNG phải lãi/lỗ (chưa đối chiếu giá vốn)
 GET  /api/orders/available?code=&side=buy|sell&price=   → sức mua/bán
-GET  /api/orders/{mã lệnh}?code=  → trạng thái một lệnh — lệnh còn mở thì kèm diễn giải giống orders/open (marketPrice/distancePct/fillPct/openMinutes/note + canAmend/canCancel/amendNote); lệnh đã kết thúc cũng có note nêu trạng thái (bị từ chối/hết hạn/đã hủy) và "error" khi bị từ chối (mã lỗi sàn/DNSE — lý do duy nhất trả lời được "tại sao reject"); sau khi đặt lệnh thì poll endpoint này và ra quyết định từ distancePct + openMinutes thay vì chờ mù
+GET  /api/orders/{mã lệnh}?code=  → trạng thái một lệnh THƯỜNG — lệnh còn mở thì kèm diễn giải giống orders/open (marketPrice/distancePct/fillPct/openMinutes/note + canAmend/canCancel/amendNote); lệnh đã kết thúc cũng có note nêu trạng thái (bị từ chối/hết hạn/đã hủy) và "error" khi bị từ chối (mã lỗi sàn/DNSE — lý do duy nhất trả lời được "tại sao reject"); sau khi đặt lệnh thì poll endpoint này và ra quyết định từ distancePct + openMinutes thay vì chờ mù. Lệnh STOP không dùng endpoint này — xem sổ lệnh STOP (orders-stop)
+GET  /api/orders/stop            → {"orders": [...], "truncated"} — sổ lệnh STOP có điều kiện hôm nay (orderCategory=STOP); mỗi dòng: {"orderNo", "code", "name", "side", "status", "statusWord", "orderQty", "orderPrice", "stopPrice", "conditionOperator", "durationDateTime", "error", "time", "note", "canCancel"} — statusWord "open" = đang chờ kích hoạt, "activated" = đã sinh lệnh thường (theo dõi ở orders/fills), "canceled"/"rejected"/"failed"/"expired" = đã kết thúc; canCancel=true chỉ khi chờ kích hoạt; note giải thích trạng thái + điều kiện kích hoạt
 POST /api/orders/buy|sell   body: {"code": "HPG", "qty": 100, "type": "limit", "price": 25000}
   type: market|limit|ato|atc|stop|stop-limit. Không "confirm" chỉ xem trước. "confirm": true đặt thật.
   STOP (type stop|stop-limit) thêm: "stopPrice": 24000, "conditionOperator": "<=", "durationDateTime": "2026-12-31T15:00:00+07:00" (GTD, ở tương lai, ISO 8601 kèm múi giờ) — stop-limit cần price (LO sinh ra), stop không dùng price (MTL sinh ra).
   "waitSec": 0~45 chờ khớp. Tiếp nhận thì kèm "fill".
 POST /api/orders/cancel   body: {"orderNo": "123456", "code": "HPG", "qty": 0}   (qty 0/bỏ trống = hết phần còn lại)
+  Lệnh STOP có điều kiện: thêm "category": "stop" (chỉ hủy được khi đang chờ kích hoạt — canCancel trong /api/orders/stop; bỏ qty). Không sửa được lệnh STOP.
 POST /api/orders/modify   body: {"orderNo": "123456", "code": "HPG", "qty": 100, "price": 26000}
   Hủy-thay: tiếp nhận thì orderNo trong kết quả là mã lệnh MỚI.
 GET  /api/otp             → {"valid": bool, "expiresAt": ISO|null}

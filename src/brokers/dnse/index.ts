@@ -12,7 +12,7 @@ import { vnCompactDate } from '../../input.ts';
 import { sha256 } from '../../store.ts';
 import { FEATURES, type Feature, type FeatureTable } from '../features.ts';
 import type { Broker, OpCtx } from '../types.ts';
-import { available, balance, filledOrders, fillsOn, loans, corporateActions, openOrders, orderHistory, orderStatus, cash, loanPackages } from './account.ts';
+import { available, balance, filledOrders, fillsOn, loans, corporateActions, openOrders, orderHistory, orderStatus, cash, loanPackages, stopOrders } from './account.ts';
 import type { DnseClient } from './client.ts';
 import {
   indexChart, indexInfo, orderbook, parseIndexCode, searchStocks, stockChart, stockInfo, stockInvestors, stockProfile, type MarketCtx,
@@ -115,6 +115,7 @@ export function dnseBroker(deps: DnseBrokerDeps): Broker<DnseCreds> {
       openOrders: (ctx) => openOrders(m(ctx)),
       filledOrders: (ctx) => filledOrders(m(ctx)),
       fillsOn: (ctx, date) => fillsOn(m(ctx), date),
+      stopOrders: (ctx) => stopOrders(m(ctx)),
       orderStatus: (ctx, orderNo, code) => orderStatus(m(ctx), orderNo, code),
       orderHistory: (ctx, q) => orderHistory(m(ctx), q, vnCompactDate(now())),
       otpStatus: async (ctx) => {
