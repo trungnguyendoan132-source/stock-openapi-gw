@@ -402,8 +402,45 @@ export async function orderHistory(ctx: Ctx, q: { from?: string; to?: string }, 
 
 // ── Chi tiết một lệnh ────────────────────────────────
 
-/** GET /api/orders/{orderNo}?code=: trạng thái một lệnh theo id DNSE trả về khi đặt */
-export async function orderStatus(ctx: Ctx, orderNo: string, _code: string): Promise<OrderStatusResult> {
+/** Trạng thái một lệnh STOP theo id — tra trong sổ lệnh STOP (orderCategory=STOP), không dùng detail NORMAL */
+export async function stopOrderStatus(ctx: Ctx, orderNo: string, code: string): Promise<OrderStatusResult> {
+  const list = await stopOrders(ctx);
+  const row = list.orders.find((o) => o.orderNo === orderNo);
+  if (!row) {
+    return { orderNo, code, status: 'notFound', orderQty: null, filledQty: null, remainingQty: null, filledPrice: null };
+  }
+  const open = row.statusWord === 'open';
+  return {
+    orderNo: row.orderNo,
+    code: row.code,
+    side: row.side as 'buy' | 'sell' | null,
+    status: row.statusWord,
+    brokerStatus: row.status,
+    orderQty: row.orderQty,
+    filledQty: open ? 0 : null,
+    remainingQty: open ? row.orderQty : null,
+    filledPrice: null,
+    price: row.orderPrice,
+    time: row.time,
+    error: row.error ?? null,
+    category: 'stop',
+    stopPrice: row.stopPrice,
+    conditionOperator: row.conditionOperator,
+    durationDateTime: row.durationDateTime,
+    note: row.note,
+    canCancel: row.canCancel,
+  };
+}
+
+/**
+ * GET /api/orders/{orderNo}?code=[&category=stop]:
+ * - category='stop': lệnh STOP có điều kiện (sổ riêng orderCategory=STOP)
+ * - category='normal': chỉ lệnh thường
+ * - undefined: thử lệnh thường trước; DNSE từ chối (4xx) thì thử sổ STOP — mã lệnh STOP không nằm ở sổ NORMAL,
+ *   không được để agent tưởng notFound rồi đặt lại (trùng lệnh thật)
+ */
+export async function orderStatus(ctx: Ctx, orderNo: string, _code: string, category?: 'normal' | 'stop'): Promise<OrderStatusResult> {
+  if (category === 'stop') return stopOrderStatus(ctx, orderNo, _code);
   const acc = await accountNo(ctx);
   let r: unknown;
   try {
@@ -413,6 +450,14 @@ export async function orderStatus(ctx: Ctx, orderNo: string, _code: string): Pro
   } catch (e) {
     // Chỉ đổi thành notFound khi DNSE trả lời từ chối (4xx) — lỗi mạng/5xx phải ném ra ngoài như cũ
     if (e instanceof DnseError && e.answered && e.refused) {
+      if (category === undefined) {
+        try {
+          const stop = await stopOrderStatus(ctx, orderNo, _code);
+          if (stop.status !== 'notFound') return stop;
+        } catch {
+          // best-effort: sổ STOP lỗi thì vẫn trả notFound như cũ
+        }
+      }
       return { orderNo, code: _code, status: 'notFound', orderQty: null, filledQty: null, remainingQty: null, filledPrice: null };
     }
     throw e;

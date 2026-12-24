@@ -977,7 +977,15 @@ export function createApp(deps: Deps) {
     const infoOp = opOf(c, 'analyze', 'stockInfo');
     const liveOp = opOf(c, 'analyze', 'liveSession');
     requireAnyPermission(c.get('user'), ORDER_VIEW);
-    const result = await op(ctx(c), c.req.param('orderNo'), c.req.query('code') ?? '');
+    const rawCategory = c.req.query('category');
+    if (rawCategory !== undefined && rawCategory !== '' && rawCategory !== 'normal' && rawCategory !== 'stop') {
+      throw new InputError("category phải là 'normal' (mặc định) hoặc 'stop'.");
+    }
+    const category = rawCategory === 'stop' ? 'stop' : rawCategory === 'normal' ? 'normal' : undefined;
+    const result = await op(ctx(c), c.req.param('orderNo'), c.req.query('code') ?? '', category);
+    // Lệnh STOP: broker đã diễn giải đủ (stopPrice/conditionOperator/durationDateTime, note, canCancel)
+    // — không enrich theo kiểu lệnh thường (khoảng cách giá/tiến độ khớp không có nghĩa với STOP)
+    if (category === 'stop' || result.category === 'stop') return c.json(result);
     // Diễn giải mọi trạng thái — lệnh còn mở cần khoảng cách giá để quyết định chờ/sửa/hủy,
     // lệnh bị từ chối/hết hạn cần lý do và hướng xử lý tiếp theo. Best-effort.
     if (result.status !== null) {

@@ -266,6 +266,45 @@ test('hủy lệnh STOP: xem trước → DELETE orderCategory=STOP; chặn khi 
   assert.match((await bad.json() as { error: string }).error, /category/);
 });
 
+test('order-status lệnh STOP: category=stop và tự nhận diện khi mã thuộc sổ STOP', async () => {
+  const { get, fake } = setup(['balance']);
+  const stopRow = vnOrderRow('777', 'HPG', { side: 'NS', orderStatus: 'new', price: 23900, stopPrice: 24000, conditionOperator: '<=', durationDateTime: '2027-01-15T15:00:00+07:00' });
+  fake.stub(ORDERS, (call: { url: string; method: string }) => {
+    const path = new URL(call.url).pathname;
+    // GET /accounts/{acc}/orders?orderCategory=STOP — sổ lệnh STOP
+    if (path === ORDERS) return { body: { orders: [stopRow] } };
+    // detail NORMAL: mã STOP không nằm ở sổ thường → DNSE từ chối 4xx
+    return { status: 404, body: { status: 'error', code: 'INVALID_ORDER_ID', message: 'not found' } };
+  });
+  // 1) để trống category: thử NORMAL (4xx) → tự tìm trong sổ STOP
+  const auto: any = await (await get('/api/orders/777?code=HPG')).json();
+  assert.equal(auto.status, 'open');
+  assert.equal(auto.category, 'stop');
+  assert.equal(auto.stopPrice, 24000);
+  assert.equal(auto.conditionOperator, '<=');
+  assert.equal(auto.durationDateTime, '2027-01-15T15:00:00+07:00');
+  assert.equal(auto.side, 'sell');
+  assert.equal(auto.brokerStatus, 'new');
+  assert.equal(auto.canCancel, true);
+  assert.match(auto.note, /chờ kích hoạt/);
+  assert.equal(auto.distancePct, undefined, 'không enrich khoảng cách giá cho STOP');
+  // 2) category=stop: đi thẳng sổ STOP, không gọi detail NORMAL nữa
+  const detailPath = `${ORDERS}/777`;
+  const before = fake.apiCalls(ORDERS).filter((c) => new URL(c.url).pathname === detailPath).length;
+  const direct: any = await (await get('/api/orders/777?code=HPG&category=stop')).json();
+  assert.equal(direct.status, 'open');
+  assert.equal(direct.category, 'stop');
+  const after = fake.apiCalls(ORDERS).filter((c) => new URL(c.url).pathname === detailPath).length;
+  assert.equal(after, before, 'category=stop không gọi detail NORMAL');
+  // 3) category=stop với mã không có trong sổ → notFound
+  const nf: any = await (await get('/api/orders/999?code=HPG&category=stop')).json();
+  assert.equal(nf.status, 'notFound');
+  // 4) category lạ → 400
+  const bad = await get('/api/orders/777?code=HPG&category=oco');
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json() as { error: string }).error, /category/);
+});
+
 test('order-status: DNSE từ chối (4xx) thì notFound; lỗi mạng thì không phải notFound', async () => {
   const { get, fake } = setup(['buy']);
   fake.stub(`${ORDERS}/404xxx`, { status: 404, body: { status: 'error', code: 'OA-404', message: 'not found' } });

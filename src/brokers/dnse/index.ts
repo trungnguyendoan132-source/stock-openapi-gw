@@ -116,7 +116,7 @@ export function dnseBroker(deps: DnseBrokerDeps): Broker<DnseCreds> {
       filledOrders: (ctx) => filledOrders(m(ctx)),
       fillsOn: (ctx, date) => fillsOn(m(ctx), date),
       stopOrders: (ctx) => stopOrders(m(ctx)),
-      orderStatus: (ctx, orderNo, code) => orderStatus(m(ctx), orderNo, code),
+      orderStatus: (ctx, orderNo, code, category) => orderStatus(m(ctx), orderNo, code, category),
       orderHistory: (ctx, q) => orderHistory(m(ctx), q, vnCompactDate(now())),
       otpStatus: async (ctx) => {
         const t = client.tradingToken(ctx.user.id, ctx.creds);

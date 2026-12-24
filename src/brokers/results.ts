@@ -435,4 +435,16 @@ export interface OrderStatusResult {
   time?: string | null;
   /** Mã lỗi khi lệnh bị từ chối — lý do duy nhất trả lời "tại sao bị reject" */
   error?: string | null;
+  /** "stop" khi là lệnh STOP có điều kiện (orderCategory=STOP) — vắng mặt là lệnh thường */
+  category?: 'stop';
+  /** Lệnh STOP: giá kích hoạt điều kiện (đồng) */
+  stopPrice?: number | null;
+  /** Lệnh STOP: "<=" hoặc ">=" — chiều so sánh giữa giá thị trường và stopPrice */
+  conditionOperator?: string | null;
+  /** Lệnh STOP: thời điểm hết hiệu lực GTD (ISO 8601) */
+  durationDateTime?: string | null;
+  /** Lệnh STOP: diễn giải trạng thái + điều kiện kích hoạt (lệnh thường dùng note do route bổ sung) */
+  note?: string;
+  /** Lệnh STOP: còn hủy được không (DNSE chỉ hủy khi đang chờ kích hoạt) */
+  canCancel?: boolean;
 }

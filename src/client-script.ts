@@ -57,7 +57,7 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py orders-stop                 lệnh STOP có điều kiện hôm nay (chờ kích hoạt/đã kích hoạt/thất bại/hết hạn)
   python3 stock_openapi_gw.py fills                       lệnh đã khớp hôm nay
   python3 stock_openapi_gw.py fills --date 20261201       khớp ngày đó
-  python3 stock_openapi_gw.py order-status 123456 HPG     trạng thái một lệnh (mã lệnh, mã CK)
+  python3 stock_openapi_gw.py order-status 123456 HPG     trạng thái một lệnh (mã lệnh, mã CK); --category stop cho lệnh STOP (để trống tự nhận diện)
   python3 stock_openapi_gw.py cancel 123456 HPG [số lượng] [--confirm]
                                                           xem trước hủy lệnh (không có số lượng hoặc 0 = toàn bộ phần còn lại)
   python3 stock_openapi_gw.py cancel 555 HPG --category stop [--confirm]
@@ -370,9 +370,11 @@ def fills(date=None):
     return _call("GET", "/orders/filled" + _query([("date", date)]))
 
 
-def order_status(order_no, code):
-    """Trạng thái một lệnh. status: open, partial, filled, canceled, rejected, replaced, notFound, unknown"""
-    return _call("GET", "/orders/" + _q(order_no) + _query([("code", code)]))
+def order_status(order_no, code, category=None):
+    """Trạng thái một lệnh. status: open, partial, filled, canceled, rejected, replaced, notFound, unknown
+    Lệnh STOP có điều kiện: category="stop" (hoặc để trống — tự nhận diện) → kèm category "stop",
+    stopPrice, conditionOperator, durationDateTime, note, canCancel"""
+    return _call("GET", "/orders/" + _q(order_no) + _query([("code", code), ("category", category)]))
 
 
 def cancel(order_no, code, qty=0, confirm=False, category=None):
@@ -443,7 +445,7 @@ _OPTIONS = {
     "--stop-price": ("buy", "sell"),
     "--condition": ("buy", "sell"),
     "--gtd": ("buy", "sell"),
-    "--category": ("cancel",),
+    "--category": ("cancel", "order-status"),
     "--count": ("chart", "index"),
     "--days": ("investors",),
     "--date": ("chart", "index", "fills"),
@@ -556,7 +558,7 @@ def _run(cmd, rest, opts):
     if cmd == "fills" and not rest:
         return fills(date)
     if cmd == "order-status" and len(rest) == 2:
-        return order_status(rest[0], rest[1])
+        return order_status(rest[0], rest[1], opts.get("--category"))
     if cmd == "cancel" and len(rest) in (2, 3):
         (qty,) = _ints(rest[2:] or ["0"], "cancel 123456 HPG 100")
         return cancel(rest[0], rest[1], qty, confirm, opts.get("--category"))

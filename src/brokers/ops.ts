@@ -69,8 +69,9 @@ export interface Ops<C = unknown> {
   fillsOn: (ctx: OpCtx<C>, date: string) => Promise<FillsOnResult>;
   /** Sổ lệnh STOP có điều kiện trong ngày (chờ kích hoạt/đã kích hoạt/hủy/thất bại/hết hạn) */
   stopOrders: (ctx: OpCtx<C>) => Promise<StopOrderListResult>;
-  /** orderNo: mã lệnh nguyên văn, code: mã chứng khoán nguyên văn (đọc mã lệnh trước) */
-  orderStatus: (ctx: OpCtx<C>, orderNo: string, code: string) => Promise<OrderStatusResult>;
+  /** orderNo: mã lệnh nguyên văn, code: mã chứng khoán nguyên văn (đọc mã lệnh trước).
+   * category: 'stop' = lệnh STOP có điều kiện; 'normal' = chỉ lệnh thường; undefined = lệnh thường, không thấy thì thử sổ STOP */
+  orderStatus: (ctx: OpCtx<C>, orderNo: string, code: string, category?: 'normal' | 'stop') => Promise<OrderStatusResult>;
   available: (ctx: OpCtx<C>, q: AvailableQuery) => Promise<AvailableResult>;
   /**
    * Gói vay của một mã trên tiểu khoản (tùy chọn, best-effort): tỷ lệ ký quỹ/lãi vay/ngưỡng

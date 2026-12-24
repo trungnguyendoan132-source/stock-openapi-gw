@@ -88,7 +88,7 @@ test('guide nhắc trường error cho lệnh bị từ chối — lý do reject
 });
 
 test('guide + client mô tả lệnh STOP có điều kiện (stopPrice/conditionOperator/durationDateTime)', () => {
-  for (const k of ['stopPrice', 'conditionOperator', 'durationDateTime', 'stop-limit', 'alreadyMet']) {
+  for (const k of ['stopPrice', 'conditionOperator', 'durationDateTime', 'stop-limit', 'alreadyMet', 'category=stop']) {
     assert.ok(text.includes(k), `guide nhắc ${k}`);
   }
   const client = readFileSync(new URL('../src/client-script.ts', import.meta.url), 'utf8');
