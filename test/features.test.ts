@@ -29,7 +29,7 @@ test('bảng tính năng DNSE là đúng bảng này', () => {
     'index-chart': ['minute:1', 'minute:3', 'minute:5', 'minute:15', 'minute:30', 'minute:60', 'day', 'week'],
     investors: true, analyze: true,
     balance: true, cash: true, history: true,
-    orders: true, available: true, order: ['limit', 'market', 'ato', 'atc'],
+    orders: true, available: true, order: ['limit', 'market', 'ato', 'atc', 'stop', 'stop-limit'],
     amend: true, otp: true,
   });
 });

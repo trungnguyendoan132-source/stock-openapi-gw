@@ -1,8 +1,9 @@
 /**
  * Broker DNSE: hình thức key, vân tay, chứng minh key và bảng nối /api tới các hàm DNSE.
  * DNSE chỉ có tiền thật (không mô phỏng retail). Tính năng bật: tìm mã, giá, chart OHLC, dư lệnh,
- * hồ sơ mã, chỉ số VN, khối ngoại; số dư, tiền, sổ lệnh, sức mua; mua/bán (LO/MP/ATO/ATC), sửa/hủy;
- * OTP trading token. Không có: lệnh điều kiện, lệnh đặt trước, tin tức, theme/ngành (khác thị trường Hàn).
+ * hồ sơ mã, chỉ số VN, khối ngoại; số dư, tiền, sổ lệnh, sức mua; mua/bán (LO/MP/ATO/ATC + STOP có điều kiện), sửa/hủy;
+ * OTP trading token. Không có: lệnh đặt trước, tin tức, theme/ngành (khác thị trường Hàn).
+ * Lệnh OCO (chốt lời + cắt lỗ kết hợp) chỉ cho phái sinh — ngoài phạm vi relay cổ phiếu cơ sở này.
  * Giao dịch margin phái sinh không nằm trong phạm vi relay này — chỉ cổ phiếu cơ sở.
  */
 
@@ -43,7 +44,8 @@ const FILL_WAIT_TIMING = { secondMs: 1000, pollMs: 2000, budgetMs: 40_000 };
 
 /**
  * Tính năng DNSE. chart/index-chart: nến phút 1/3/5/15/30/60, ngày, tuần — DNSE không có tick/tháng/năm.
- * order: limit (LO), market (MP), ato, atc. investors = khối ngoại (TTCK VN không công bố tự doanh theo phiên).
+ * order: limit (LO), market (MP), ato, atc, stop (STOP thị giá có điều kiện), stop-limit (STOP giới hạn có điều kiện).
+ * investors = khối ngoại (TTCK VN không công bố tự doanh theo phiên).
  */
 const DNSE_FEATURES: FeatureTable = {
   ...(Object.fromEntries((Object.keys(FEATURES) as Feature[]).map((f) => [f, false])) as Record<Feature, false>),
@@ -60,7 +62,7 @@ const DNSE_FEATURES: FeatureTable = {
   cash: true,
   orders: true,
   available: true,
-  order: ['limit', 'market', 'ato', 'atc'],
+  order: ['limit', 'market', 'ato', 'atc', 'stop', 'stop-limit'],
   amend: true,
   history: true,
   otp: true,

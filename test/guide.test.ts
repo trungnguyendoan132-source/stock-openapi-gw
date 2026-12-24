@@ -87,6 +87,16 @@ test('guide nhắc trường error cho lệnh bị từ chối — lý do reject
   assert.doesNotMatch(client, /fill\.reason/);
 });
 
+test('guide + client mô tả lệnh STOP có điều kiện (stopPrice/conditionOperator/durationDateTime)', () => {
+  for (const k of ['stopPrice', 'conditionOperator', 'durationDateTime', 'stop-limit', 'alreadyMet']) {
+    assert.ok(text.includes(k), `guide nhắc ${k}`);
+  }
+  const client = readFileSync(new URL('../src/client-script.ts', import.meta.url), 'utf8');
+  for (const opt of ['--stop-price', '--condition', '--gtd']) {
+    assert.ok(client.includes(opt), `client có tùy chọn ${opt}`);
+  }
+});
+
 test('luật số lượng và kiểu lệnh: hỏi trước khi xem trước, không đoán', () => {
   assert.match(rules, /không nói số lượng thì bắt buộc hỏi/);
   assert.match(rules, /không nói kiểu lệnh[\s\S]{0,100}bắt buộc hỏi/);

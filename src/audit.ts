@@ -7,8 +7,9 @@ import { dirname } from 'node:path';
 import { BROKER_IDS, type BrokerId, type Mode } from './store.ts';
 import { searchListing } from './brokers/dnse/listing.ts';
 
-/** market = MP (thị giá), limit = LO (giới hạn), ato = lệnh ATO mở cửa, atc = lệnh ATC đóng cửa — theo sàn HOSE/HNX */
-export type OrderType = 'market' | 'limit' | 'ato' | 'atc';
+/** market = MP (thị giá), limit = LO (giới hạn), ato = lệnh ATO mở cửa, atc = lệnh ATC đóng cửa — theo sàn HOSE/HNX.
+ * stop = lệnh STOP thị giá có điều kiện, stop-limit = lệnh STOP giới hạn có điều kiện (DNSE sinh lệnh NORMAL khi chạm stopPrice) */
+export type OrderType = 'market' | 'limit' | 'ato' | 'atc' | 'stop' | 'stop-limit';
 
 export interface OrderEntry {
   at: string;
@@ -30,6 +31,10 @@ export interface OrderEntry {
   type: OrderType | null;
   /** Với sửa: giá mới */
   price: number | null;
+  /** Lệnh STOP: giá kích hoạt, điều kiện kích hoạt và thời điểm hết hiệu lực GTD (ISO 8601) */
+  stopPrice?: number;
+  conditionOperator?: '<=' | '>=';
+  durationDateTime?: string;
   /** accepted = DNSE tiếp nhận, rejected = DNSE từ chối, unknown = không nhận được trả lời nên không rõ */
   outcome: 'accepted' | 'rejected' | 'unknown';
   /** Mã lệnh */

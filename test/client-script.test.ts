@@ -216,7 +216,30 @@ test('me in bảng tính năng như server trả', { skip: python ? false : 'ch�
     assert.equal(r.code, 0, r.err);
     const body = JSON.parse(r.out);
     assert.ok(body.features, 'có bảng features');
-    assert.equal(body.features.order.length, 4, 'limit, market, ato, atc');
+    assert.deepEqual(body.features.order, ['limit', 'market', 'ato', 'atc', 'stop', 'stop-limit'], 'đủ loại lệnh kể cả STOP có điều kiện');
+  } finally {
+    close();
+  }
+});
+
+test('client STOP preview truyền đủ stopPrice/conditionOperator/durationDateTime', { skip: python ? false : 'chưa cài python' }, async () => {
+  const { dir, app, token } = setup();
+  const { run, close } = await startClient(app, dir);
+  try {
+    const gtd = new Date(Date.now() + 86400_000).toISOString();
+    const r = await run(
+      ['sell', 'HPG', '100', '--type', 'stop-limit', '23900', '--stop-price', '24000', '--condition', '<=', '--gtd', gtd],
+      combinedKey(token),
+    );
+    assert.equal(r.code, 0, r.err);
+    const body = JSON.parse(r.out);
+    assert.equal(body.preview, true);
+    assert.equal(body.order.type, 'stop-limit');
+    assert.equal(body.order.price, 23900);
+    assert.equal(body.order.stopPrice, 24000);
+    assert.equal(body.order.conditionOperator, '<=');
+    assert.equal(body.order.durationDateTime, gtd);
+    assert.ok(body.stop && 'alreadyMet' in body.stop, 'preview có trường stop');
   } finally {
     close();
   }

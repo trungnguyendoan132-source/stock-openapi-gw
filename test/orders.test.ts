@@ -43,6 +43,26 @@ function setup(permissions: Permission[] = ['info', 'balance', 'buy', 'sell'], c
 
 const fp = () => sha256(`dnse-api-key:${FAKE_API_KEY}`);
 
+/** durationDateTime GTD cho lệnh STOP — luôn ở tương lai so với đồng hồ thật mà parseOrder kiểm */
+const futureIso = (ms = 86400_000) => new Date(Date.now() + ms).toISOString();
+
+/** Chart ngày 20 nến giá close (nghìn đồng) — stub /price/ohlc để có giá thị trường gần nhất */
+function dayChart(close: number) {
+  const len = 20;
+  const t0 = 1700000000 - len * 86400;
+  return {
+    body: {
+      s: 'ok',
+      t: Array.from({ length: len }, (_, i) => t0 + i * 86400),
+      o: Array.from({ length: len }, () => close),
+      h: Array.from({ length: len }, () => close * 1.01),
+      l: Array.from({ length: len }, () => close * 0.99),
+      c: Array.from({ length: len }, () => close),
+      v: Array.from({ length: len }, () => 20000),
+    },
+  };
+}
+
 // ── Sổ lệnh ──────────────────────────────────────────
 
 test('orders/open chỉ giữ lệnh chưa kết thúc, orders/filled chỉ giữ lệnh đã khớp', async () => {
@@ -492,6 +512,127 @@ test('sửa lệnh BÁN không kiểm sức mua (không chiếm tiền mặt)', 
   fake.stub(`/accounts/${FAKE_ACCOUNT}/ppse`, { body: { qmaxBuy: 10, qmaxSell: 100, pp0Buy: 1, price: 25000 } });
   const r = await post('/api/orders/modify', { orderNo: '778', code: 'HPG', qty: 500, price: 25000, confirm: true });
   assert.equal(r.status, 200, JSON.stringify(await r.json()));
+});
+
+test('lệnh STOP: xem trước stop-limit diễn giải điều kiện kích hoạt, không gửi tới DNSE', async () => {
+  const { post, fake } = setup(['sell']);
+  fake.stub('/price/ohlc', dayChart(25)); // thị trường 25.000đ
+  const gtd = futureIso();
+  const r = await post('/api/orders/sell', {
+    code: 'HPG', qty: 100, type: 'stop-limit', price: 23900,
+    stopPrice: 24000, conditionOperator: '<=', durationDateTime: gtd,
+  });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body: any = await r.json();
+  assert.equal(body.preview, true);
+  assert.equal(body.order.type, 'stop-limit');
+  assert.equal(body.order.stopPrice, 24000);
+  assert.equal(body.order.conditionOperator, '<=');
+  assert.equal(body.order.durationDateTime, gtd);
+  assert.equal(body.stop.stopPrice, 24000);
+  assert.equal(body.stop.conditionOperator, '<=');
+  assert.equal(body.stop.alreadyMet, false, 'giá 25.000 > 24.000 với <= nên CHƯA kích hoạt');
+  assert.match(body.stop.note, /24\.000/);
+  assert.match(body.stop.triggeredOrder, /LO/);
+  assert.match(body.stop.triggeredOrder, /23\.900/);
+  assert.equal(body.estimatedValue, 2_390_000, 'lệnh giá: qty × price');
+  assert.ok(body.priceDistance, 'stop-limit có priceDistance như LO để bắt typo');
+  assert.equal(fake.apiCalls().filter((c) => c.method === 'POST' && c.body.symbol).length, 0, 'xem trước không gửi lệnh tới DNSE');
+});
+
+test('lệnh STOP: alreadyMet cảnh báo khi điều kiện đã thoả với giá thị trường', async () => {
+  const { post, fake } = setup(['sell']);
+  fake.stub('/price/ohlc', dayChart(25));
+  const r = await post('/api/orders/sell', {
+    code: 'HPG', qty: 100, type: 'stop', stopPrice: 26000, conditionOperator: '<=', durationDateTime: futureIso(),
+  });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body: any = await r.json();
+  assert.equal(body.preview, true);
+  assert.equal(body.stop.alreadyMet, true, '25.000 <= 26.000 nên điều kiện đã thoả');
+  assert.match(body.stop.note, /CẢNH BÁO/);
+  assert.match(body.stop.note, /NGAY/);
+  assert.match(body.stop.triggeredOrder, /MTL/);
+});
+
+test('lệnh STOP: confirm gửi đúng spec DNSE — orderCategory STOP, stop-limit sinh LO và stop sinh MTL', async () => {
+  const { post, otp, fake } = setup(['sell', 'buy']);
+  await otp();
+  const gtd = futureIso();
+  const r = await post('/api/orders/sell', {
+    code: 'HPG', qty: 100, type: 'stop-limit', price: 23900,
+    stopPrice: 24000, conditionOperator: '<=', durationDateTime: gtd, confirm: true,
+  });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const body: any = await r.json();
+  assert.equal(body.outcome, 'accepted');
+  assert.equal(body.orderNo, '123456');
+  assert.equal(body.fill.status, 'open', 'STOP chưa khớp — đang chờ điều kiện kích hoạt');
+  assert.equal(body.fill.remainingQty, 100);
+  assert.equal(body.fill.source, 'stop');
+  const stopCalls = fake.apiCalls(`/accounts/${FAKE_ACCOUNT}/orders`).filter((c) => c.method === 'POST');
+  assert.equal(stopCalls.length, 1);
+  const u = new URL(stopCalls[0].url);
+  assert.equal(u.searchParams.get('orderCategory'), 'STOP');
+  assert.equal(u.searchParams.get('marketType'), 'STOCK');
+  assert.deepEqual(stopCalls[0].body, {
+    symbol: 'HPG', side: 'NS', orderType: 'LO', price: 23900, quantity: 100, loanPackageId: 1,
+    stopPrice: 24000, conditionOperator: '<=', durationType: 'GTD', durationDateTime: gtd,
+  });
+  assert.equal(fake.apiCalls(`/accounts/${FAKE_ACCOUNT}/orders/123456`).length, 0, 'không poll order-status NORMAL cho mã lệnh STOP');
+  // stop = sinh lệnh thường thị giá MTL (price truyền 0 theo spec)
+  const r2 = await post('/api/orders/buy', {
+    code: 'HPG', qty: 100, type: 'stop', stopPrice: 27000, conditionOperator: '>=', durationDateTime: gtd, confirm: true,
+  });
+  assert.equal(r2.status, 200, JSON.stringify(await r2.clone().json()));
+  const calls = fake.apiCalls(`/accounts/${FAKE_ACCOUNT}/orders`).filter((c) => c.method === 'POST');
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].body, {
+    symbol: 'HPG', side: 'NB', orderType: 'MTL', price: 0, quantity: 100, loanPackageId: 1,
+    stopPrice: 27000, conditionOperator: '>=', durationType: 'GTD', durationDateTime: gtd,
+  });
+});
+
+test('lệnh STOP: chặn 400 các thiếu/sai tham số trước khi gửi', async () => {
+  const { post, fake } = setup(['sell']);
+  const gtd = futureIso();
+  const base = { code: 'HPG', qty: 100, type: 'stop', stopPrice: 24000, conditionOperator: '<=', durationDateTime: gtd };
+  const bad: [string, unknown, RegExp][] = [
+    ['thiếu stopPrice', { ...base, stopPrice: undefined }, /stopPrice/],
+    ['conditionOperator sai', { ...base, conditionOperator: '<' }, /conditionOperator/],
+    ['durationDateTime thiếu múi giờ', { ...base, durationDateTime: '2027-01-01T15:00:00' }, /durationDateTime/],
+    ['durationDateTime đã qua', { ...base, durationDateTime: '2020-01-01T15:00:00+07:00' }, /đã qua/],
+    ['stop có price', { ...base, price: 24000 }, /không dùng price/],
+    ['stop-limit thiếu price', { ...base, type: 'stop-limit' }, /cần price/],
+  ];
+  for (const [name, payload, re] of bad) {
+    const r = await post('/api/orders/sell', payload);
+    assert.equal(r.status, 400, name + ': ' + JSON.stringify(await r.clone().json()));
+    assert.match((await r.json() as { error: string }).error, re, name);
+  }
+  // trường stop trên lệnh thường → 400
+  const r = await post('/api/orders/sell', { code: 'HPG', qty: 100, type: 'limit', price: 25000, stopPrice: 24000 });
+  assert.equal(r.status, 400);
+  assert.match((await r.json() as { error: string }).error, /chỉ dùng cho lệnh stop/);
+  assert.equal(fake.apiCalls().filter((c) => c.method === 'POST' && c.body.symbol).length, 0, 'không lệnh nào tới DNSE');
+});
+
+test('lệnh STOP: UPCOM và lô lẻ áp quy tắc lệnh thường sinh ra (stop MTL bị chặn, stop-limit qua)', async () => {
+  const { post, otp, fake } = setup();
+  await otp();
+  const gtd = futureIso();
+  // A32 là mã UPCOM — STOP thị giá (sinh MTL) bị chặn
+  const upcom = await post('/api/orders/buy', { code: 'A32', qty: 100, type: 'stop', stopPrice: 24000, conditionOperator: '>=', durationDateTime: gtd, confirm: true });
+  assert.equal(upcom.status, 400);
+  assert.match((await upcom.json() as { error: string }).error, /UPCOM/);
+  // lô lẻ + STOP thị giá (sinh MTL) bị chặn như market
+  const lot = await post('/api/orders/buy', { code: 'HPG', qty: 150, type: 'stop', stopPrice: 24000, conditionOperator: '>=', durationDateTime: gtd, confirm: true });
+  assert.equal(lot.status, 400);
+  assert.match((await lot.json() as { error: string }).error, /lô/);
+  assert.equal(fake.apiCalls().filter((c) => c.method === 'POST' && c.body.symbol).length, 0);
+  // stop-limit (sinh LO) lô lẻ trong biên thì qua
+  const ok = await post('/api/orders/buy', { code: 'HPG', qty: 150, type: 'stop-limit', price: 25000, stopPrice: 27000, conditionOperator: '>=', durationDateTime: gtd, confirm: true });
+  assert.equal(ok.status, 200, JSON.stringify(await ok.json()));
 });
 
 test('giá LO ngoài biên trần/sàn bị chặn trước khi gửi, thông điệp nêu biên', async () => {

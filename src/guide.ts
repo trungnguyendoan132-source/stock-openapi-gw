@@ -117,6 +117,8 @@ Combined key chứa api_key/api_secret DNSE của user. Chỉ dùng trên agent 
   Chưa filled thì hỏi user có kiểm lại bằng order-status không, lệnh còn chờ ("open", hoặc "partial" còn remainingQty) thì hỏi có hủy bằng cancel không.
   Lệnh đã xong ("canceled", "rejected") và "partial" mà remainingQty = 0 thì đừng đề nghị cancel (hủy lệnh đó có thể bị 400 từ chối).
   Lệnh "rejected" phải báo lý do từ trường error (mã lỗi sàn/DNSE) thay vì đoán — đó là căn cứ duy nhất để sửa điều kiện rồi đặt lại.
+- Lệnh STOP (type stop/stop-limit) — cắt lỗ/chốt có điều kiện: phải xin user stopPrice, chiều kích hoạt (conditionOperator "<=" hay ">="), loại lệnh thường sẽ sinh và thời điểm hết hiệu lực (durationDateTime GTD) — đừng đoán. Vẫn là lệnh thật, đi qua xem trước → user duyệt → --confirm.
+  Lệnh STOP chỉ nằm chờ chứ chưa khớp: fill.status "open". Khi giá chạm stopPrice, DNSE mới sinh lệnh thường (NORMAL) — lệnh đó mới khớp và mới hiện trong orders/fills/order-status (mã lệnh khác). Preview có trường stop.alreadyMet: true nghĩa là điều kiện ĐÃ THOẢ và STOP sẽ kích hoạt ngay — hỏi lại user trước khi confirm.
 - Trước khi đề nghị hay gọi tính năng, xem features của me. Tính năng false là tài khoản đó không có — đừng đề nghị.
   Cố gọi thì 501 (code "NOT_SUPPORTED") và không gì được gửi. Nói thẳng không có, đừng mô phỏng bằng lệnh khác.
   Tính năng dạng danh sách giá trị (chart, index-chart, order) chỉ nhận giá trị trong danh sách. Giá trị ngoài danh sách là 400 không gửi gì.
@@ -228,6 +230,7 @@ UPCOM chỉ khớp lệnh giới hạn (LO) — không có thị giá/ATO/ATC. L
 - "Thị trường hôm nay sao?": market-scan — intraday của chỉ số đã gồm gap/pace/VWAP toàn thị trường, không cần ghép tay từ chart.
 - "Lệnh của tôi sao rồi, có nên chờ không?": order-status (hoặc orders mở) — đọc distancePct (còn cách giá đặt bao nhiêu % theo hướng chưa khớp), fillPct, openMinutes và canAmend/canCancel TRƯỚC khi định sửa/hủy. Xa quá vài % + chờ lâu thì trình user chọn: sửa giá đuổi theo, giữ chờ, hay hủy — đừng để lệnh trôi tới cuối phiên (lệnh ngày tự hết hạn).
 - "Hôm nay tôi đã giao dịch gì?": fills — summary đã gom theo mã+chiều kèm giá bình quân và mua/bán ròng toàn phiên, đọc thẳng cho user không cần cộng tay. Nhớ nói rõ đây là giá trị khớp, không phải lãi/lỗ.
+- "Cắt lỗ tự động mã X / đặt stop loss / nhắc tôi khi giá xuống": portfolio-scan có suggestedStop (2×ATR) hoặc dùng levels.support của analyze → trình user mức cắt lỗ (stopPrice) → đặt sell type stop-limit (price thấp hơn stopPrice vài bước giá để khớp được) hoặc type stop (thị giá) với conditionOperator "<=", durationDateTime GTD; xem trước, đọc trường stop (alreadyMet phải là false) rồi xin duyệt → --confirm. Đây là lệnh cắt lỗ TỰ ĐỘNG thật trên DNSE — giải thích cho user: giá chạm stopPrice là sàn tự đặt lệnh bán, và lệnh STOP tự hết hạn theo durationDateTime nếu chưa kích hoạt.
 - "Sáng sớm/đầu giờ chiều giá sẽ mở thế nào?": trong phiên ATO/ATC analyze của mã có thêm trường auction — expectedPrice là giá khớp dự kiến (thay đổi liên tục tới khi đóng phiên), vsReferencePct là gáp so tham chiếu. Muốn đặt lệnh phiên này thì loại ato/atc hoặc LO — và preview vẫn kiểm đủ biên/sức mua như thường.
 
 ### Phiên giao dịch (giờ Việt Nam, UTC+7)
@@ -250,9 +253,11 @@ python3 stock_openapi_gw.py history [--from 20261101] [--to 20261211]   lịch s
 ### Đặt lệnh (quyền buy·sell — luôn xem trước, xin duyệt, rồi mới --confirm)
 python3 stock_openapi_gw.py buy HPG 100 25000            xem trước mua giới hạn 100 CP giá 25.000đ (lệnh CHƯA đi)
 python3 stock_openapi_gw.py buy HPG 100                  xem trước mua thị giá/ATO tùy phiên
-python3 stock_openapi_gw.py buy HPG 100 --type atc       xem trước mua ATC (type: market, limit, ato, atc)
+python3 stock_openapi_gw.py buy HPG 100 --type atc       xem trước mua ATC (type: market, limit, ato, atc, stop, stop-limit)
 python3 stock_openapi_gw.py buy HPG 100 25000 --confirm [--wait 20]   đặt thật — CHỈ sau khi user duyệt xem trước
 python3 stock_openapi_gw.py sell HPG 100 26000 [--confirm]            bán giống mua
+python3 stock_openapi_gw.py sell HPG 100 --type stop-limit 23900 --stop-price 24000 --condition "<=" --gtd 2026-12-31T15:00:00+07:00   xem trước STOP cắt lỗ: giá <= 24.000đ thì tự đặt LO bán 23.900đ
+python3 stock_openapi_gw.py sell HPG 100 --type stop --stop-price 24000 --condition "<=" --gtd 2026-12-31T15:00:00+07:00            STOP thị giá: giá <= 24.000đ thì tự đặt lệnh thường MTL bán
 python3 stock_openapi_gw.py available HPG buy 25000      sức mua tối đa ở giá đó / sell: số lượng bán được
 
 Loại lệnh (type):
@@ -260,6 +265,9 @@ Loại lệnh (type):
 - market: thị giá (DNSE dùng MTL), không giá. Chỉ phiên khớp liên tục, chỉ HOSE/HNX — UPCOM không có lệnh thị giá, market trên mã UPCOM bị 400 ngay.
 - ato: khớp giá mở cửa (9:00~9:15 HOSE). Không giá.
 - atc: khớp giá đóng cửa (14:30~14:45). Không giá.
+- stop: STOP thị giá có điều kiện — khi giá chạm stopPrice, DNSE tự sinh lệnh thường MTL (mua/bán theo side). Không dùng price; UPCOM và lô lẻ bị 400 như market.
+- stop-limit: STOP giới hạn có điều kiện — khi giá chạm stopPrice, DNSE sinh lệnh thường LO ở price (cần price; kiểm biên trần/sàn và bước giá như limit).
+  Đặc điểm chung của stop/stop-limit: thêm stopPrice (giá kích hoạt, đồng nguyên), conditionOperator ("<=" kích hoạt khi giá thị trường nhỏ hơn hoặc bằng stopPrice — dùng cho cắt lỗ bán; ">=" kích hoạt khi giá lớn hơn hoặc bằng stopPrice — mua đuổi/bán khi vượt), durationDateTime (GTD — thời điểm hết hiệu lực ISO 8601 kèm múi giờ, phải ở tương lai; quá hạn mà chưa kích hoạt thì lệnh expired). Lệnh STOP không khớp ngay mà nằm chờ kích hoạt; DNSE KHÔNG sửa được lệnh STOP (muốn đổi thì hủy rồi đặt lại).
 
 Xem trước lệnh trả "message" mô tả — hiện nguyên văn cho user xin duyệt. Cùng một lệnh gửi lại trong 10 giây bị 409 chặn (không tới DNSE).
 Xem trước cũng kiểm lệnh sớm: lỗi sàn/bước giá/biên trần-sàn là 400 ngay ở xem trước (không phải đợi confirm) — sửa lệnh rồi mới hỏi user.
@@ -267,7 +275,9 @@ Xem trước cũng kiểm sức mua/bán bằng ppse của DNSE: mua quá qmaxBu
 Trường "limits" trong xem trước: {ceiling, floor, reference} — giá trần/sàn/tham chiếu hôm nay của mã (đồng). Dùng giải thích cho user lệnh đặt còn bao nhiêu dư địa, đặc biệt lệnh thị giá có thể khớp tới trần/sàn.
 Trường "estimatedValue": ước giá trị lệnh trước phí (đồng) — lệnh giá thì qty × price, lệnh không giá thì qty × giá tham chiếu (giá khớp thật lệch). Luôn nói con số này khi xin user duyệt. Trường "costs": sellTax là thuế bán 0.1% trên giá trị lệnh — CỐ ĐỊNH theo luật (lệnh mua = 0), netBeforeFees là tiền thực nhận/phải trả sau thuế nhưng trước phí môi giới (phí theo gói tài khoản, thường 0.1-0.25%). Trường "liquidityImpact": sharePct là % thanh khoản trung bình ngày của mã mà lệnh chiếm — ≥25% là TÁC ĐỘNG GIÁ LỚN (tự lệnh đẩy giá, phải chia nhỏ và dùng LO), ≥10% nên chia nhỏ; small-cap VN khớp vài tỷ/phiên nên lệnh vài trăm triệu đã chạm ngưỡng này. Trường "powerUse" (chỉ lệnh mua): pct là % sức mua tài khoản mà lệnh chiếm — ≥80% nghĩa là tập trung lớn vào một mã, ≥95% là gần như all-in (note có CẢNH BÁO TẬP TRUNG); khi thấy cảnh báo phải xác nhận kỹ khối lượng với user vì typo một chữ số cũng thành all-in. Trường "tradingRestrictions" (chỉ có khi mã khác thường): cảnh báo mã đang đình chỉ/hạn chế/cảnh cáo trên sàn — BẮT BUỘC dừng lại hỏi user, không tự ý tiếp tục vì lệnh có thể không khớp hoặc mua phải mã kẹt thanh khoản. Trường "priceDistance" (chỉ lệnh LO): marketPrice là giá thị trường gần nhất, passiveGapPct là % giá đặt cách thị trường theo hướng chưa khớp (dương = đặt thấp/xa chờ giá quay đầu, âm = đặt vượt thị trường sẽ khớp ngay) — xa quá vài % thì note cảnh báo typo thiếu/thừa chữ số vì lệnh LO trong biên vẫn có thể là lệnh sai ý định Đặc biệt nếu cảnh báo nhắc HỦY NIÊM YẾT thì mã sắp hết hạn giao dịch trên sàn — đây là rủi ro nghiêm trọng nhất, phải thông báo user ngay kể cả khi chỉ đang phân tích.
 Trường "auction" (chỉ xem trước lệnh ato/atc): giá khớp DỰ KIẾN của phiên định kỳ đang diễn ra (expectedPrice đồng, expectedQty, at là thời điểm số liệu). Kiểm at trước khi dùng — số liệu cũ vài phút trong phiên định kỳ thay đổi liên tục, và ngoài phiên định kỳ là chốt của phiên trước. Lệnh ato khớp ở đúng giá này (không phải giá user đặt), nên luôn trình bày nó khi xin duyệt.
+Trường "stop" (chỉ xem trước lệnh stop/stop-limit): {stopPrice, conditionOperator, durationDateTime, alreadyMet, triggeredOrder, note}. alreadyMet=true nghĩa là điều kiện kích hoạt ĐÃ THOẢ với giá thị trường gần nhất — lệnh STOP sẽ kích hoạt NGAY và sinh lệnh thường luôn (thường là typo stopPrice/chiều) — BẮT BUỘC hỏi lại user trước khi confirm; false là đang chờ (chưa kích hoạt); null là không lấy được giá để kiểm. triggeredOrder nói lệnh thường sẽ sinh ra (thị giá MTL hay giới hạn LO kèm price) — nhắc lại cho user khi xin duyệt. note tóm tắt điều kiện + thời hạn GTD.
 Gửi --confirm xong server chờ khớp tối đa --wait giây (mặc định 20, 0~45) rồi đáp kèm "fill". Khớp hết thì đáp ngay.
+Lệnh STOP không chờ khớp: fill trả status "open" ngay (đang chờ điều kiện kích hoạt).
 Đây chỉ là chờ trong một request — KHÔNG phải thông báo đẩy. Ngoài ra không có cơ chế realtime.
 
 Kết quả lệnh "outcome":
@@ -385,7 +395,8 @@ GET  /api/orders/filled[?date=]   → khớp — kèm "summary": bySymbol là kh
 GET  /api/orders/available?code=&side=buy|sell&price=   → sức mua/bán
 GET  /api/orders/{mã lệnh}?code=  → trạng thái một lệnh — lệnh còn mở thì kèm diễn giải giống orders/open (marketPrice/distancePct/fillPct/openMinutes/note + canAmend/canCancel/amendNote); lệnh đã kết thúc cũng có note nêu trạng thái (bị từ chối/hết hạn/đã hủy) và "error" khi bị từ chối (mã lỗi sàn/DNSE — lý do duy nhất trả lời được "tại sao reject"); sau khi đặt lệnh thì poll endpoint này và ra quyết định từ distancePct + openMinutes thay vì chờ mù
 POST /api/orders/buy|sell   body: {"code": "HPG", "qty": 100, "type": "limit", "price": 25000}
-  type: market|limit|ato|atc. Không "confirm" chỉ xem trước. "confirm": true đặt thật.
+  type: market|limit|ato|atc|stop|stop-limit. Không "confirm" chỉ xem trước. "confirm": true đặt thật.
+  STOP (type stop|stop-limit) thêm: "stopPrice": 24000, "conditionOperator": "<=", "durationDateTime": "2026-12-31T15:00:00+07:00" (GTD, ở tương lai, ISO 8601 kèm múi giờ) — stop-limit cần price (LO sinh ra), stop không dùng price (MTL sinh ra).
   "waitSec": 0~45 chờ khớp. Tiếp nhận thì kèm "fill".
 POST /api/orders/cancel   body: {"orderNo": "123456", "code": "HPG", "qty": 0}   (qty 0/bỏ trống = hết phần còn lại)
 POST /api/orders/modify   body: {"orderNo": "123456", "code": "HPG", "qty": 100, "price": 26000}

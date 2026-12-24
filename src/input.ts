@@ -147,6 +147,15 @@ export function parseAvailable(q: Record<string, string | undefined>, _us = fals
 
 // ── Lệnh ─────────────────────────────────────────────
 
+export interface StopOrderCondition {
+  /** Giá kích hoạt lệnh (đồng nguyên) */
+  stopPrice: number;
+  /** '<=' kích hoạt khi giá thị trường <= stopPrice (cắt lỗ bán); '>=' kích hoạt khi giá >= stopPrice (mua đuổi/bán khi vượt) */
+  conditionOperator: '<=' | '>=';
+  /** Thời điểm hết hiệu lực GTD, ISO 8601 kèm múi giờ (ví dụ: 2026-12-31T15:00:00+07:00) */
+  durationDateTime: string;
+}
+
 export interface OrderInput {
   code: string;
   qty: number;
@@ -158,6 +167,8 @@ export interface OrderInput {
   /** Giữ tương thích chữ ký cũ — DNSE không dùng xác nhận lệnh giá trị lớn riêng */
   confirmHighValue: boolean;
   currency?: 'USD';
+  /** Điều kiện kích hoạt — chỉ có với type 'stop' hoặc 'stop-limit' */
+  stop?: StopOrderCondition;
 }
 
 export function parseConfirm(v: unknown): boolean {
@@ -186,13 +197,20 @@ export const isPrice = (p: unknown): p is number => typeof p === 'number' && Num
  * - limit (LO): lệnh giới hạn cần price
  * - ato: lệnh khớp giá mở cửa (phiên ATO 9:00–9:15), không cần price
  * - atc: lệnh khớp giá đóng cửa (phiên ATC 14:30–14:45), không cần price
+ * - stop: lệnh STOP có điều kiện — khi giá chạm stopPrice, DNSE sinh lệnh NORMAL thị giá (MTL)
+ * - stop-limit: lệnh STOP có điều kiện — khi giá chạm stopPrice, DNSE sinh lệnh NORMAL giới hạn (LO) ở price
  */
 export const ORDER_TYPE_INFO: Record<OrderType, { name: string; priced: boolean }> = {
   market: { name: 'thị giá (MP)', priced: false },
   limit: { name: 'giới hạn (LO)', priced: true },
   ato: { name: 'ATO (giá mở cửa)', priced: false },
   atc: { name: 'ATC (giá đóng cửa)', priced: false },
+  stop: { name: 'STOP thị giá (dừng có điều kiện)', priced: false },
+  'stop-limit': { name: 'STOP giới hạn (dừng có điều kiện)', priced: true },
 };
+
+/** ISO 8601 có múi giờ — durationDateTime của lệnh STOP (GTD) */
+const ISO_TZ_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function parseOrder(body: unknown, _us = false): OrderInput {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -203,15 +221,39 @@ export function parseOrder(body: unknown, _us = false): OrderInput {
   }
   const type = b.type as OrderType;
   if (typeof type !== 'string' || !Object.hasOwn(ORDER_TYPE_INFO, type)) {
-    throw new InputError("type phải là 'market' (MP thị giá), 'limit' (LO giới hạn), 'ato' (giá mở cửa) hoặc 'atc' (giá đóng cửa).");
+    throw new InputError("type phải là 'market' (MP thị giá), 'limit' (LO giới hạn), 'ato' (giá mở cửa), 'atc' (giá đóng cửa), 'stop' (STOP thị giá có điều kiện) hoặc 'stop-limit' (STOP giới hạn có điều kiện).");
   }
   const { name, priced } = ORDER_TYPE_INFO[type];
   const p = b.price;
   if (priced && !isPrice(p)) throw new InputError(`Lệnh ${name} cần price — số nguyên đồng (ví dụ: 27500).`);
   if (!priced && p !== undefined && p !== null) throw new InputError(`Lệnh ${name} không dùng price.`);
+  const isStop = type === 'stop' || type === 'stop-limit';
+  let stop: StopOrderCondition | undefined;
+  if (isStop) {
+    if (!isPrice(b.stopPrice)) throw new InputError('Lệnh STOP cần stopPrice — giá kích hoạt, số nguyên đồng (ví dụ: 24000).');
+    const op = b.conditionOperator;
+    if (op !== '<=' && op !== '>=') {
+      throw new InputError("Lệnh STOP cần conditionOperator là '<=' (kích hoạt khi giá thị trường <= stopPrice — cắt lỗ bán) hoặc '>=' (kích hoạt khi giá lớn hơn hoặc bằng stopPrice — mua đuổi/bán khi vượt).");
+    }
+    const dt = b.durationDateTime;
+    if (typeof dt !== 'string' || !ISO_TZ_RE.test(dt) || !Number.isFinite(Date.parse(dt))) {
+      throw new InputError('Lệnh STOP cần durationDateTime theo ISO 8601 kèm múi giờ (ví dụ: 2026-12-31T15:00:00+07:00) — thời điểm hết hiệu lực GTD.');
+    }
+    if (Date.parse(dt) <= Date.now()) {
+      throw new InputError('durationDateTime đã qua — chọn thời điểm hết hiệu lực ở tương lai cho lệnh STOP (GTD).');
+    }
+    stop = { stopPrice: b.stopPrice as number, conditionOperator: op, durationDateTime: dt };
+  } else {
+    for (const key of ['stopPrice', 'conditionOperator', 'durationDateTime'] as const) {
+      if (b[key] !== undefined && b[key] !== null) {
+        throw new InputError(`${key} chỉ dùng cho lệnh stop hoặc stop-limit.`);
+      }
+    }
+  }
   return {
     code, qty, type, price: priced ? (p as number) : null, confirm: parseConfirm(b.confirm), waitSec: parseWaitSec(b.waitSec),
     confirmHighValue: parseConfirmHighValue(b.confirmHighValue),
+    ...(stop ? { stop } : {}),
   };
 }
 

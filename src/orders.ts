@@ -198,8 +198,11 @@ export type UnchangedCheck = () => void;
 export async function placeOrder<C>(
   port: Broker<C>, ctx: OpCtx<C>, side: 'buy' | 'sell', order: OrderInput, tools: OrderTools, unchanged: UnchangedCheck, arrivedAt = Date.now(),
 ) {
+  const stopFields = order.stop
+    ? { stopPrice: order.stop.stopPrice, conditionOperator: order.stop.conditionOperator, durationDateTime: order.stop.durationDateTime }
+    : {};
   const summary = {
-    side, code: order.code, qty: order.qty, type: order.type, price: order.price, mode: ctx.user.mode,
+    side, code: order.code, qty: order.qty, type: order.type, price: order.price, ...stopFields, mode: ctx.user.mode,
     ...(order.currency ? { currency: order.currency } : {}),
   };
   if (!order.confirm) {
@@ -274,7 +277,7 @@ export async function placeOrder<C>(
     // Khoảng cách giá đặt so thị trường — typo kiểu thiếu/thừa một chữ số vẫn nằm trong biên trần/sàn
     // nên validation cứng không bắt được, nhưng lệnh "không bao giờ khớp" hoặc "khớp ngay giá xấu" là hậu quả thật
     const lastClose = limits?.lastClose ?? null;
-    const priceDistance = order.type === 'limit' && typeof order.price === 'number' && order.price > 0 && lastClose !== null && lastClose > 0
+    const priceDistance = (order.type === 'limit' || order.type === 'stop-limit') && typeof order.price === 'number' && order.price > 0 && lastClose !== null && lastClose > 0
       ? (() => {
         const passiveGap = side === 'buy'
           ? (lastClose - order.price!) / lastClose
@@ -298,6 +301,29 @@ export async function placeOrder<C>(
         };
       })()
       : null;
+    // Lệnh STOP: diễn giải điều kiện kích hoạt + cảnh báo nếu điều kiện ĐÃ THOẢ với giá thị trường gần nhất
+    // (khi đó lệnh STOP kích hoạt ngay, sinh lệnh thường luôn — thường là typo stopPrice/conditionOperator)
+    const stop = order.stop ? (() => {
+      const sp = order.stop.stopPrice;
+      const op = order.stop.conditionOperator;
+      const last = limits?.lastClose ?? null;
+      const alreadyMet = last === null ? null : op === '<=' ? last <= sp : last >= sp;
+      const cond = op === '<=' ? 'nhỏ hơn hoặc bằng' : 'lớn hơn hoặc bằng';
+      const base = `kích hoạt khi giá thị trường ${cond} ${sp.toLocaleString('vi-VN')}đ — hiệu lực đến ${order.stop.durationDateTime} (GTD); quá thời điểm đó mà chưa kích hoạt thì lệnh hết hạn`;
+      const note = alreadyMet === true
+        ? `CẢNH BÁO: điều kiện ĐÃ THOẢ với giá gần nhất ${last!.toLocaleString('vi-VN')}đ — lệnh STOP sẽ kích hoạt NGAY và sinh lệnh thường luôn. Nếu ý định là đặt chờ thì kiểm tra lại stopPrice và conditionOperator`
+        : alreadyMet === false
+          ? `${base}; giá gần nhất ${last!.toLocaleString('vi-VN')}đ nên CHƯA kích hoạt`
+          : `${base}; không lấy được giá thị trường để kiểm điều kiện có thoả sẵn không — đối chiếu lại stopPrice trước khi xác nhận`;
+      return {
+        stopPrice: sp,
+        conditionOperator: op,
+        durationDateTime: order.stop.durationDateTime,
+        alreadyMet,
+        triggeredOrder: order.type === 'stop' ? 'thị giá (MTL)' : `giới hạn (LO) ${order.price!.toLocaleString('vi-VN')}đ`,
+        note,
+      };
+    })() : null;
     return {
       status: 200 as const,
       body: {
@@ -315,6 +341,7 @@ export async function placeOrder<C>(
         ...(limits?.restrictions?.length ? { tradingRestrictions: limits.restrictions } : {}),
         ...(limits ? { limits } : {}),
         ...(auction ? { auction } : {}),
+        ...(stop ? { stop } : {}),
         sessionNote,
         ...brokerOf(port),
       },
@@ -334,10 +361,15 @@ export async function placeOrder<C>(
     qty: order.qty,
     type: order.type,
     price: order.price,
+    ...(order.stop ? { stopPrice: order.stop.stopPrice, conditionOperator: order.stop.conditionOperator, durationDateTime: order.stop.durationDateTime } : {}),
   };
   const checked = beforeSend({ base, summary, unknownMessage: unknownMessage(port.shortName) });
 
-  if (isDuplicate(tools, [port.id, ctx.user.id, side, order.code, order.qty, order.type, order.price ?? ''].join('|'))) {
+  const dupKey = [
+    port.id, ctx.user.id, side, order.code, order.qty, order.type, order.price ?? '',
+    order.stop?.stopPrice ?? '', order.stop?.conditionOperator ?? '', order.stop?.durationDateTime ?? '',
+  ].join('|');
+  if (isDuplicate(tools, dupKey)) {
     return { status: 409 as const, body: { ok: false, error: duplicateMessage(port.shortName), order: summary } };
   }
 

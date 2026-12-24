@@ -43,7 +43,12 @@ Lệnh (kết quả in ra JSON):
   python3 stock_openapi_gw.py available HPG buy 25000     sức mua/bán cho mã ở mức giá (buy hoặc sell, giá đồng)
   python3 stock_openapi_gw.py buy HPG 100                 xem trước mua thị giá (lệnh CHƯA đi; xem trước kèm cảnh báo phiên)
   python3 stock_openapi_gw.py buy HPG 100 25000           xem trước mua giới hạn 25.000đ
-  python3 stock_openapi_gw.py buy HPG 100 --type atc      xem trước mua ATC (type: market, limit, ato, atc)
+  python3 stock_openapi_gw.py buy HPG 100 --type atc      xem trước mua ATC (type: market, limit, ato, atc, stop, stop-limit)
+  python3 stock_openapi_gw.py buy HPG 100 --type stop --stop-price 27000 --condition ">=" --gtd 2026-12-31T15:00:00+07:00
+                                                          lệnh STOP thị giá: giá thị trường >= 27.000đ thì tự đặt lệnh thường (MTL)
+  python3 stock_openapi_gw.py sell HPG 100 --type stop-limit 23900 --stop-price 24000 --condition "<=" --gtd 2026-12-31T15:00:00+07:00
+                                                          cắt lỗ STOP giới hạn: giá <= 24.000đ thì tự đặt LO bán 23.900đ
+                                                          --condition "<=" hoặc ">="; --gtd là thời điểm hết hiệu lực GTD (ISO 8601 kèm múi giờ)
   python3 stock_openapi_gw.py buy HPG 100 [giá] --confirm [--wait 20]
                                                           đặt lệnh thật. CHỈ sau khi user duyệt xem trước.
                                                           chờ khớp tối đa --wait giây (mặc định 20, 0~45). 0 = chỉ kiểm nhanh
@@ -310,31 +315,40 @@ def available(code, side, price):
     return _call("GET", "/orders/available" + _query([("code", code), ("side", side), ("price", int(price))]))
 
 
-def _order(side, code, qty, price=None, confirm=False, order_type=None, wait=20):
+def _order(side, code, qty, price=None, confirm=False, order_type=None, wait=20, stop_price=None, condition=None, gtd=None):
     if order_type is None:
         order_type = "market" if price is None else "limit"
     body = {"code": str(code), "qty": int(qty), "type": order_type, "waitSec": int(wait)}
     if price is not None:
         body["price"] = int(price)
+    if stop_price is not None:
+        body["stopPrice"] = int(stop_price)
+    if condition is not None:
+        body["conditionOperator"] = condition
+    if gtd is not None:
+        body["durationDateTime"] = gtd
     if confirm:
         body["confirm"] = True
     return _call("POST", "/orders/" + side, body)
 
 
-def buy(code, qty, price=None, confirm=False, order_type=None, wait=20):
+def buy(code, qty, price=None, confirm=False, order_type=None, wait=20, stop_price=None, condition=None, gtd=None):
     """Mua. Không price thì thị giá (MP), có price thì giới hạn (LO, đồng nguyên).
-    order_type: "market", "limit", "ato", "atc" (ato/atc không cần price).
+    order_type: "market", "limit", "ato", "atc", "stop", "stop-limit" (ato/atc/stop không cần price).
+    Lệnh STOP (stop hoặc stop-limit): cần stop_price (giá kích hoạt), condition ("<=" hoặc ">="),
+    gtd (ISO 8601 kèm múi giờ) — khi giá thị trường thoả điều kiện, DNSE tự sinh lệnh thường.
     confirm=False chỉ xem trước, lệnh không đi. Chỉ confirm=True sau khi user duyệt xem trước.
     Tiếp nhận xong server chờ khớp tối đa wait giây (mặc định 20, 0~45) rồi mới đáp. Khớp hết thì đáp ngay.
-    Trong lúc chờ không gửi lại lệnh. wait=0 chỉ kiểm nhanh vài giây.
+    Trong lúc chờ không gửi lại lệnh. wait=0 chỉ kiểm nhanh vài giây. Lệnh STOP không chờ khớp (fill.status "open").
     fill.status: filled, partial, open, notFound, unknown, rejected (bị từ chối sau tiếp nhận, fill.error có mã lỗi sàn/DNSE).
     Đặt/sửa/hủy lệnh cần trading token còn hạn (otp-status). Xem trước thì không cần."""
-    return _order("buy", code, qty, price, confirm, order_type, wait)
+    return _order("buy", code, qty, price, confirm, order_type, wait, stop_price, condition, gtd)
 
 
-def sell(code, qty, price=None, confirm=False, order_type=None, wait=20):
-    """Bán. Giống buy() (confirm=False chỉ xem trước, chờ khớp wait giây)"""
-    return _order("sell", code, qty, price, confirm, order_type, wait)
+def sell(code, qty, price=None, confirm=False, order_type=None, wait=20, stop_price=None, condition=None, gtd=None):
+    """Bán. Giống buy() (confirm=False chỉ xem trước, chờ khớp wait giây).
+    Ví dụ cắt lỗ: sell("HPG", 100, 23900, order_type="stop-limit", stop_price=24000, condition="<=", gtd="2026-12-31T15:00:00+07:00")"""
+    return _order("sell", code, qty, price, confirm, order_type, wait, stop_price, condition, gtd)
 
 
 def open_orders():
@@ -413,6 +427,9 @@ _OPTIONS = {
     "--confirm": ("buy", "sell", "cancel", "modify"),
     "--type": ("buy", "sell"),
     "--wait": ("buy", "sell"),
+    "--stop-price": ("buy", "sell"),
+    "--condition": ("buy", "sell"),
+    "--gtd": ("buy", "sell"),
     "--count": ("chart", "index"),
     "--days": ("investors",),
     "--date": ("chart", "index", "fills"),
@@ -514,7 +531,10 @@ def _run(cmd, rest, opts):
         return available(rest[0], rest[1], price)
     if cmd in ("buy", "sell") and len(rest) in (2, 3):
         nums = _ints(rest[1:], "buy HPG 100 25000")
-        return _order(cmd, rest[0], nums[0], nums[1] if len(nums) == 2 else None, confirm, opts.get("--type"), _wait(opts))
+        sp = opts.get("--stop-price")
+        stop_price = _ints([sp], "buy HPG 100 --stop-price 24000")[0] if sp is not None else None
+        return _order(cmd, rest[0], nums[0], nums[1] if len(nums) == 2 else None, confirm, opts.get("--type"), _wait(opts),
+                      stop_price, opts.get("--condition"), opts.get("--gtd"))
     if cmd == "orders" and not rest:
         return open_orders()
     if cmd == "fills" and not rest:

@@ -8,6 +8,9 @@
  * - Giá phải trong biên trần/sàn (kiểm tra trước bằng secdef — tiết kiệm một vòng lỗi cho agent).
  * - UPCOM chỉ LO; lô lẻ (không chẵn 100) chỉ khớp LO phiên liên tục — chặn trước bằng danh mục nhúng.
  * - loanPackageId bắt buộc: tự chọn gói tiền mặt, user có thể ghi đè bằng loanPackageId trong body.
+ * - Lệnh STOP có điều kiện (orderCategory=STOP): khi giá chạm stopPrice theo conditionOperator (<=/>=),
+ *   DNSE tự sinh lệnh NORMAL (LO hoặc MTL) với quantity/price/loanPackageId đã đặt trước.
+ *   Thời hạn GTD (durationDateTime) bắt buộc — quá hạn mà chưa kích hoạt thì expired.
  */
 
 import { InputError, isPrice, parseConfirm, type AmendAction, type OrderInput } from '../../input.ts';
@@ -114,11 +117,14 @@ export function tickViolation(code: string, price: number): string | null {
  */
 export function orderTypeViolation(code: string, type: string, qty: number): string | null {
   const listed = searchListing(code);
-  if (listed && listed.exchange === 'UPCOM' && type !== 'limit') {
-    return `${code} thuộc sàn UPCOM — UPCOM chỉ khớp lệnh giới hạn (LO), không có lệnh thị giá/ATO/ATC. Đặt lại với "type": "limit" kèm price. Không gửi lệnh.`;
+  // Lệnh STOP sinh lệnh thường bên trong: stop -> thị giá (MTL), stop-limit -> giới hạn (LO) — cùng quy tắc sàn/lô
+  const rule = type === 'stop' ? 'market' : type === 'stop-limit' ? 'limit' : type;
+  const isStop = rule !== type;
+  if (listed && listed.exchange === 'UPCOM' && rule !== 'limit') {
+    return `${code} thuộc sàn UPCOM — UPCOM chỉ khớp lệnh giới hạn (LO), không có lệnh thị giá/ATO/ATC. ${isStop ? 'Dùng "type": "stop-limit" kèm price thay cho "stop"' : 'Đặt lại với "type": "limit" kèm price'}. Không gửi lệnh.`;
   }
-  if (qty % 100 !== 0 && type !== 'limit') {
-    return `Khối lượng ${qty} cp không chẵn lô 100 — lô lẻ chỉ khớp bằng lệnh giới hạn (LO) trong phiên liên tục. Đặt lại với "type": "limit" kèm price, hoặc làm tròn khối lượng về bội số 100. Không gửi lệnh.`;
+  if (qty % 100 !== 0 && rule !== 'limit') {
+    return `Khối lượng ${qty} cp không chẵn lô 100 — lô lẻ chỉ khớp bằng lệnh giới hạn (LO) trong phiên liên tục. ${isStop ? 'Dùng "type": "stop-limit" kèm price thay cho "stop"' : 'Đặt lại với "type": "limit" kèm price'}, hoặc làm tròn khối lượng về bội số 100. Không gửi lệnh.`;
   }
   return null;
 }
@@ -192,6 +198,9 @@ export async function validateDnseOrder(
 ): Promise<{ ceiling: number | null; floor: number | null; reference: number | null; ppBuy?: number | null; qmaxBuy?: number | null; avgDailyValue?: number | null; lastClose?: number | null; buyingFeeRate?: number | null; sellingFeeRate?: number | null; restrictions?: string[] } | null> {
   const typeErr = orderTypeViolation(order.code, order.type, order.qty);
   if (typeErr) throw new InputError(typeErr);
+  if (order.stop && Date.parse(order.stop.durationDateTime) <= Date.now()) {
+    throw new InputError('durationDateTime của lệnh STOP đã qua — chọn thời điểm hết hiệu lực ở tương lai. Không gửi lệnh.');
+  }
 
   // Chart thanh khoản không phụ thuộc band/ppse — bắn ngay từ đầu, song song với chuỗi validation chính.
   // Validate chạy cả ở preview lẫn confirm nên latency của nó là latency UX của agent.
@@ -215,7 +224,7 @@ export async function validateDnseOrder(
     }
   }
   let band: { ceiling: number | null; floor: number | null; reference: number | null; restrictions?: string[] } | null = null;
-  if (order.type === 'limit' && isPrice(order.price)) {
+  if ((order.type === 'limit' || order.type === 'stop-limit') && isPrice(order.price)) {
     band = await priceBand(ctx, order.code);
     if (band.ceiling !== null && band.floor !== null && (order.price! > band.ceiling || order.price! < band.floor)) {
       throw new InputError(`Giá ${order.price}đ ngoài biên dao động hôm nay của ${order.code} (sàn ${band.floor}đ – trần ${band.ceiling}đ). Không gửi lệnh.`);
@@ -289,12 +298,22 @@ export async function validateDnseOrder(
  */
 export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, timing: DnseFillTiming, loanPicker: (ctx: Ctx, symbol: string) => Promise<number | null>): Promise<OrderSession> {
   return (async (): Promise<OrderSession> => {
-    const orderType = Object.hasOwn(ORDER_TYPES, order.type) ? ORDER_TYPES[order.type] : null;
+    const isStopType = order.type === 'stop' || order.type === 'stop-limit';
+    // Lệnh STOP sinh lệnh thường bên trong: stop -> MTL (thị giá), stop-limit -> LO (giới hạn có price)
+    const orderType = isStopType
+      ? (order.type === 'stop' ? 'MTL' : 'LO')
+      : Object.hasOwn(ORDER_TYPES, order.type) ? ORDER_TYPES[order.type] : null;
     if (orderType === null) {
-      throw new InputError('Loại lệnh DNSE hỗ trợ: limit (LO), market (MTL), ato, atc.');
+      throw new InputError('Loại lệnh DNSE hỗ trợ: limit (LO), market (MTL), ato, atc, stop, stop-limit.');
     }
     const typeErr = orderTypeViolation(order.code, order.type, order.qty);
     if (typeErr) throw new InputError(typeErr);
+    if (isStopType) {
+      if (!order.stop) throw new InputError('Lệnh STOP cần stopPrice, conditionOperator và durationDateTime.');
+      if (Date.parse(order.stop.durationDateTime) <= Date.now()) {
+        throw new InputError('durationDateTime của lệnh STOP đã qua — chọn thời điểm hết hiệu lực ở tương lai. Không gửi lệnh.');
+      }
+    }
     // Kiểm biên giá trước cho thông điệp rõ ràng (LO có giá; MTL/ATO/ATC không cần)
     if (orderType === 'LO') {
       if (!isPrice(order.price)) throw new InputError('Lệnh LO cần price là số nguyên đồng (ví dụ 27500).');
@@ -314,21 +333,37 @@ export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, ti
       throw new InputError(`Không lấy được gói vay (loanPackageId) cho ${order.code}. Kiểm tra tiểu khoản có quyền giao dịch không. Không gửi lệnh.`);
     }
 
-    // Body theo reference chính thức (python SDK examples/reference/orders-email-otp.py):
-    // KHÔNG có accountNo (nằm trong path), KHÔNG có price với lệnh không giá
-    const body: Record<string, unknown> = {
-      symbol: order.code,
-      side: side === 'buy' ? 'NB' : 'NS',
-      orderType,
-      quantity: order.qty,
-      loanPackageId,
-      ...(orderType === 'LO' ? { price: order.price } : {}),
-    };
+    // Body theo spec DNSE:
+    // - NORMAL: không accountNo (nằm trong path), không price với lệnh không giá
+    // - STOP: thêm stopPrice, conditionOperator ('>=' | '<='), durationType 'GTD' + durationDateTime ISO 8601;
+    //   price bắt buộc (LO > 0; MTL truyền 0) — trường của lệnh STOP và của lệnh NORMAL sinh ra nằm chung một body
+    const sideCode = side === 'buy' ? 'NB' : 'NS';
+    const body: Record<string, unknown> = isStopType
+      ? {
+        symbol: order.code,
+        side: sideCode,
+        orderType,
+        price: orderType === 'LO' ? order.price : 0,
+        quantity: order.qty,
+        loanPackageId,
+        stopPrice: order.stop!.stopPrice,
+        conditionOperator: order.stop!.conditionOperator,
+        durationType: 'GTD',
+        durationDateTime: order.stop!.durationDateTime,
+      }
+      : {
+        symbol: order.code,
+        side: sideCode,
+        orderType,
+        quantity: order.qty,
+        loanPackageId,
+        ...(orderType === 'LO' ? { price: order.price } : {}),
+      };
 
     return {
       send: async () => {
         const r = await ctx.client.call<unknown>(ctx.user.id, ctx.creds, {
-          method: 'POST', path: `/accounts/${acc}/orders`, query: { marketType: MARKET, orderCategory: 'NORMAL' }, body, trading: true, order: true,
+          method: 'POST', path: `/accounts/${acc}/orders`, query: { marketType: MARKET, orderCategory: isStopType ? 'STOP' : 'NORMAL' }, body, trading: true, order: true,
         });
         const row = asRow(r);
         const id = row.id;
@@ -337,9 +372,24 @@ export function beginOrder(ctx: Ctx, side: 'buy' | 'sell', order: OrderInput, ti
           // DNSE tiếp nhận nhưng không đọc được id — không được gửi lại
           throw new DnseError('DNSE tiếp nhận lệnh nhưng không đọc được mã lệnh trong trả lời. KHÔNG gửi lại — kiểm tra orders trước.', { answered: true, refused: false });
         }
-        return { orderNo, message: 'DNSE đã tiếp nhận lệnh.' };
+        return {
+          orderNo,
+          message: isStopType ? 'DNSE đã tiếp nhận lệnh STOP — đang chờ điều kiện kích hoạt.' : 'DNSE đã tiếp nhận lệnh.',
+        };
       },
       fill: async (orderNo, arrivedAt) => {
+        if (isStopType) {
+          // Lệnh STOP không khớp ngay — chờ giá chạm stopPrice. Không poll orderStatus NORMAL (mã lệnh STOP thuộc orderCategory STOP).
+          return {
+            status: 'open',
+            filledQty: 0,
+            remainingQty: order.qty,
+            filledPrice: null,
+            source: 'stop',
+            brokerStatus: 'new',
+            note: 'lệnh STOP đã tiếp nhận, đang chờ điều kiện kích hoạt — lệnh thường (NORMAL) chỉ được sinh khi giá thị trường thoả điều kiện',
+          };
+        }
         if (orderNo === null) return { status: 'unknown', error: 'Không có mã lệnh để kiểm tra khớp.' };
         const end = arrivedAt + timing.budgetMs + timing.pollMs;
         let last: Awaited<ReturnType<typeof orderStatus>> | null = null;
