@@ -91,7 +91,7 @@ export interface Secdef {
 /**
  * Diễn giải trạng thái giao dịch thành cảnh báo tiếng Việt — mảng rỗng là bình thường.
  * NRM/NO_HALT là trạng thái chuẩn; MỌI giá trị khác đều là dấu hiệu mã đang bị hạn chế/đình chỉ/cảnh cáo.
- * Không bịa mapping chi tiết vì DNSE không công bố từ điển mã — trả mã nguyên văn cho agent tra cứu.
+ * Không suy diễn ánh xạ chi tiết vì DNSE không công bố từ điển mã — trả mã nguyên văn cho agent tra cứu.
  */
 export function tradingRestrictions(sec: { status: string | null; adminStatus: string | null; methodStatus: string | null; sanctionStatus: string | null; finalTradeDate?: string | null }, code: string): string[] {
   const notes: string[] = [];

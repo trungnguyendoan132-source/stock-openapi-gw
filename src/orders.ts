@@ -206,7 +206,7 @@ export async function placeOrder<C>(
     ...(order.currency ? { currency: order.currency } : {}),
   };
   if (!order.confirm) {
-    const sessionNote = orderSessionNote(undefined, (await liveSessionOf(port, ctx)) ?? {});
+    const sessionNote = orderSessionNote(new Date(tools.now()), (await liveSessionOf(port, ctx)) ?? {});
     // Kiểm tra sớm ở xem trước (nếu broker hỗ trợ): lỗi rõ ràng (sàn/bước giá/biên) là 400 ngay,
     // agent sửa trước khi hỏi user thay vì sau khi user đã duyệt
     const limits = port.ops.validateOrder ? await port.ops.validateOrder(ctx, side, order) : null;
@@ -224,7 +224,7 @@ export async function placeOrder<C>(
     const basePrice = order.price ?? limits?.reference ?? null;
     const estimatedValue = basePrice !== null ? order.qty * basePrice : null;
     // Thuế bán 0.1% trên giá trị khớp là CỐ ĐỊNH theo luật (thuế TNCN chuyển nhượng chứng khoán) — con số chính xác,
-    // không phải ước đoán. Phí môi giới thì theo gói tài khoản nên chỉ ghi chú, không bịa số.
+    // không phải ước đoán. Phí môi giới thì theo gói tài khoản nên chỉ ghi chú, không suy diễn số liệu.
     // Phí môi giới THẬT của tài khoản theo gói tiền mặt mặc định (DNSE trả brokerFirmBuying/SellingFeeRate
     // trong loan-packages). Có số thật thì tính luôn — không còn phải ước đoán 0.1-0.25%.
     // Lệnh override loanPackageId có thể theo gói khác — ghi chú nói rõ phí đang theo gói mặc định.
@@ -435,7 +435,7 @@ export interface PreparedOrder<S extends object = object, R extends object = obj
 export async function runPrepared<C>(port: Broker<C>, ctx: OpCtx<C>, p: PreparedOrder, confirm: boolean, tools: OrderTools, unchanged: UnchangedCheck):
   Promise<{ status: 200 | 409 | 422 | 500; body: Record<string, unknown> }> {
   if (confirm !== true) {
-    return { status: 200, body: { preview: true, order: p.summary, ...without(fieldsOf(jsonCopy(await p.preview())), PREVIEW_OWN), sessionNote: orderSessionNote(undefined, (await liveSessionOf(port, ctx)) ?? {}), ...brokerOf(port) } };
+    return { status: 200, body: { preview: true, order: p.summary, ...without(fieldsOf(jsonCopy(await p.preview())), PREVIEW_OWN), sessionNote: orderSessionNote(new Date(tools.now()), (await liveSessionOf(port, ctx)) ?? {}), ...brokerOf(port) } };
   }
    // Chỉ chuyển các ô nhật ký broker định theo thứ tự này (không ghi đè ô user/broker/kết quả)
   const { side, code, qty, type, price, originalOrderNo } = p.log;

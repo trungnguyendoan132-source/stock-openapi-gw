@@ -471,9 +471,9 @@ ${texts.ipStep(serverIp)}
 
 <h2>Trong quá trình dùng</h2>
 <ul class="rules">
-<li>Agent bảo dán giá trị vào chat thì đừng — hãy nói "hãy nhận qua kho bí mật".</li>
+<li>Agent đề nghị dán giá trị vào chat thì không được đồng ý — hãy nói "hãy nhận qua kho bí mật".</li>
 <li>Không nhập vào agent không có màn hình nhập bảo mật. Agent dùng được liệt kê ở mục "AI agent dùng được" trong <a href="/" target="_blank" rel="noopener">hướng dẫn sử dụng</a>.</li>
-<li>Để agent phải xin xác nhận mỗi lệnh. Đừng đổi thành "luôn cho phép".</li>
+<li>Để agent phải xin xác nhận mỗi lệnh. Không được đổi thành "luôn cho phép".</li>
 <li>Đặt lệnh trên DNSE cần trading token lấy bằng OTP (hiệu lực 8 giờ) — khi agent hỏi mã OTP, mở email hoặc app EntradeX để lấy mã rồi nhập cho agent.</li>
 ${texts.rules()}
 </ul>

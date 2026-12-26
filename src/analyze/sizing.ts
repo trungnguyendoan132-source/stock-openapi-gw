@@ -75,18 +75,18 @@ export function positionSize(input: SizeInput): PositionSize {
     // không thể xảy ra theo toán nhưng phòng hờ
     notes.push('khối lượng sau tròn lô là 0 — kiểm tra lại input');
   }
-  // Chất lượng R:R — kinh nghiệm chung của trader chuyên nghiệp: dưới 1.5 thì thắng không đủ bù thua
+  // Chất lượng R:R — nguyên tắc quản trị rủi ro: dưới 1,5 thì mức thắng không đủ bù mức thua
   if (target !== null && target !== undefined && target > entry) {
     const rr = (target - entry) / riskPerShare;
-    if (rr < 1) notes.push(`R:R chỉ ${rr.toFixed(2)} — lời tiềm năng ÍT HƠN lỗ tiềm ẩn: về toán học kèo này không đáng vào dù đúng 60% vẫn lỗ dài hạn`);
-    else if (rr < 1.5) notes.push(`R:R ${rr.toFixed(2)} thấp hơn ngưỡng 1.5 tối thiểu thường dùng — nới target xa hơn, siết stop gần hơn, hoặc bỏ kèo nếu không đạt`);
-    else if (rr >= 3) notes.push(`R:R ${rr.toFixed(1)} rất đẹp trên giấy — kiểm chứng target có thực tế không (kháng cự gần nhất ở đâu?) vì target xa viển vông làm R:R ảo`);
+    if (rr < 1) notes.push(`R:R chỉ ${rr.toFixed(2)} — lời tiềm năng ÍT HƠN lỗ tiềm ẩn: về mặt toán học, cấu trúc này không đáng vào lệnh: dù tỷ lệ đúng 60%, kỳ vọng vẫn âm trong dài hạn`);
+    else if (rr < 1.5) notes.push(`R:R ${rr.toFixed(2)} thấp hơn ngưỡng 1.5 tối thiểu thường dùng — nới target xa hơn, siết stop gần hơn, hoặc bỏ qua nếu không đạt`);
+    else if (rr >= 3) notes.push(`R:R ${rr.toFixed(1)} rất cao trên lý thuyết — kiểm chứng target có thực tế không (kháng cự gần nhất ở đâu?) vì target quá xa thực tế làm R:R ảo`);
   }
   const pct = (riskPerShare / entry) * 100;
-  if (pct < 1) notes.push(`stop chỉ cách entry ${pct.toFixed(2)}% — quá sát so với biên lắc thường ngày của cổ phiếu VN (thường 1.5–3%), dễ bị quét stop bởi nhiễu`);
-  if (pct > 15) notes.push(`stop cách entry ${pct.toFixed(1)}% — rất xa; rủi ro mỗi cổ lớn nên size nhỏ, kiểm tra lại mức stop có thực sự là điểm vô hiệu luận điểm không`);
+  if (pct < 1) notes.push(`stop chỉ cách entry ${pct.toFixed(2)}% — quá sát so với biên độ biến động thường ngày của cổ phiếu Việt Nam (thường 1,5–3%), dễ bị chạm stop do biến động nhiễu`);
+  if (pct > 15) notes.push(`stop cách entry ${pct.toFixed(1)}% — rất xa; rủi ro mỗi cổ phiếu lớn nên giảm quy mô; kiểm tra lại mức stop có thực sự là điểm vô hiệu hóa luận điểm không`);
   notes.push('chưa gồm phí giao dịch (~0.15–0.25% mỗi chiều tùy gói DNSE) và thuế bán 0.1% — chi phí thực cao hơn con số ở đây');
-  notes.push('stop trong toán là GIÁ BẠN TỰ HỦY VỊ THẾ — thị trường không có lệnh cắt lỗ tự động qua API này; sát trần/sàn có thể không khớp được ở đúng giá stop');
+  notes.push('stop trong toán là mức giá tự hủy vị thế theo kế hoạch; có thể đặt lệnh dừng có điều kiện (STOP) qua relay (sell --type stop-limit hoặc stop) để tự động bán khi giá chạm ngưỡng — nhưng sát trần/sàn vẫn có thể không khớp ở đúng giá stop');
 
   return {
     entry,

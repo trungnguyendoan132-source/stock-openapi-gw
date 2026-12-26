@@ -32,6 +32,7 @@ import { BrokerError, UnsupportedError, UnsupportedValueError, type Broker, type
 import { clientScript } from './client-script.ts';
 import { addNotice, requireConsent } from './consent.ts';
 import { guideText } from './guide.ts';
+import { skillText } from './skill.ts';
 import { linkTtlMs, validity } from './link-mail.ts';
 import {
   CHART_UNITS, dateParam, INDEX_CHART_PERIODS, InputError, vnCompactDate, parseAvailable, parseChartQuery, parseCode, parseConfirm, parseOrder, parseSearchQuery,
@@ -183,6 +184,8 @@ export function createApp(deps: Deps) {
   app.get('/guide', (c) => c.text(guideText(deps.site.publicOrigin)));
   // Client python dựng sẵn để agent khỏi tự viết mã gọi
   app.get('/stock_openapi_gw.py', (c) => c.text(clientScript(deps.site.publicOrigin)));
+  // Skill phân tích đa lớp "Money Hunter" (Agent Skills SKILL.md) cho agent đọc trước khi phân tích/săn lệnh
+  app.get('/skill', (c) => c.text(skillText()));
 
   // ── /admin (đăng nhập Cloudflare Access + chỉ POST cùng nguồn) ──
   const adminGate = async (c: Context<Env>, next: () => Promise<void>) => {
@@ -562,7 +565,7 @@ export function createApp(deps: Deps) {
     } catch {
       live = null; // lỗi mạng thì rơi về logic theo giờ — vẫn trả phiên hữu ích
     }
-    const sc = sessionContext(new Date(), live ?? {});
+    const sc = sessionContext(new Date(now()), live ?? {});
     const inAuction = sc.phase === 'ATO' || sc.phase === 'ATC';
     return c.json({
       phase: sc.phase,

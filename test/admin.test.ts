@@ -327,7 +327,7 @@ test('guide dẫn user từng bước, để các bước của sàn cho trang u
   assert.match(text, /Bước 1[\s\S]*\/apply/, 'bước 1 là đăng ký ở /apply');
   assert.match(text, /LightSpeed API/, 'nêu nơi lấy key DNSE');
   assert.ok(text.includes(`${ORIGIN}/stock_openapi_gw.py`), 'chỉ agent tới client sẵn có');
-  assert.match(text, /Đừng tự viết code/, 'bảo agent không tự viết code API');
+  assert.match(text, /Không được tự viết code/, 'bảo agent không tự viết code API');
   assert.ok(text.includes('STOCK_OPENAPI_GW_CREDENTIAL'));
 });
 
@@ -335,7 +335,7 @@ test('guide theo flow mời: trang mời tạo combined key, không ai tự nố
   const { app } = setup();
   const text = await (await app.request('/')).text();
   assert.match(text, /Bước 3[\s\S]*combined key[\s\S]*Bước 4/, 'bước 3: user tạo key ở trang mời');
-  assert.match(text, /Đừng bắt user tự nối/, 'AI không bắt user nối các giá trị');
+  assert.match(text, /Không được bắt người dùng tự nối/, 'AI không bắt người dùng nối các giá trị');
 });
 
 test('luật AI đầu tiên: thử me trước, thiếu credential hay 401 thì mở ngay màn hình nhập kho bí mật', async () => {
@@ -347,8 +347,8 @@ test('luật AI đầu tiên: thử me trước, thiếu credential hay 401 thì
   assert.match(first, /GET \/api\/me/);
   assert.match(first, /401/);
   assert.match(first, /màn hình nhập kho bí mật/);
-  assert.match(first, /Đừng chờ user/);
-  assert.match(first, /me chưa thành công thì đừng gọi stock, balance/);
+  assert.match(first, /Không được chờ người dùng/);
+  assert.match(first, /me chưa thành công thì không được gọi stock, balance/);
   const second = rules.split('\n- ')[2];
   assert.match(second, /^Luôn kèm số tiểu khoản/, 'luật hai: luôn kèm số tiểu khoản');
   assert.match(second, /không rõ/, 'accounts null thì nói không rõ');
@@ -361,7 +361,7 @@ test('guide bắt AI hỏi số lượng khi user chưa nói', async () => {
   const text = await (await app.request('/')).text();
   const rules = text.split('## AI phải tuân thủ')[1].split('\n## ')[0];
   assert.match(rules, /không nói số lượng thì bắt buộc hỏi/);
-  assert.match(rules, /Đừng đoán số lượng/);
+  assert.match(rules, /Không được đoán số lượng/);
   assert.match(rules, /Lô chẵn TTCK Việt Nam là 100/, 'nêu lô chẵn TTCK VN');
 });
 
@@ -394,7 +394,7 @@ test('guide bảo AI gọi server này là "server trung gian", không bao giờ
   const text = await (await app.request('/')).text();
   const lines = text.split('\n').filter((l) => /relay|đấu nối trực tiếp/i.test(l) && !/server trung gian/i.test(l));
   assert.equal(lines.length, 0, `không chữ relay ngoài luật cấm: ${lines[0] ?? ''}`);
-  assert.match(text, /server trung gian[^\n]*Đừng dùng chữ relay/);
+  assert.match(text, /server trung gian[^\n]*Không được dùng chữ relay/);
 });
 
 test('guide mô tả OTP: trading token 8 giờ, các lệnh otp, không hỏi mã OTP khi chưa cần', async () => {
@@ -443,6 +443,6 @@ test('trang mời bảo người dùng tự cài AI agent (Muse, Grok Bot)', asy
 test('guide không dạy cách đăng nhập DNSE — đó là việc của user trên trang sàn', async () => {
   const { app } = setup();
   const text = await (await app.request('/')).text();
-  assert.match(text, /Đăng nhập DNSE, xác thực, cấp key là việc của chính user/);
+  assert.match(text, /Đăng nhập DNSE, xác thực, cấp key là việc của chính người dùng/);
   assert.doesNotMatch(text, /mật khẩu DNSE của user/, 'không hỏi mật khẩu');
 });

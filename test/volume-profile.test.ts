@@ -27,7 +27,7 @@ test('POC nằm ở vùng khối lượng lớn (20) chứ không phải trung b
   assert.ok(vp.nodes[0].sharePct > 40, `share ${vp.nodes[0].sharePct}%`);
 });
 
-test('giá dưới POC: vùng tích lũy thành kháng cự — đám đông kẹt hàng', () => {
+test('giá dưới POC: vùng tích lũy thành kháng cự — cổ phiếu mắc kẹt vùng giá cao', () => {
   // Đảo: tích lũy khối lượng lớn ở vùng 30, giá rơi xuống 20
   const bars = [];
   for (let i = 0; i < 30; i++) bars.push({ high: 30.5, low: 29.5, close: 30, volume: 9000 });
@@ -36,7 +36,7 @@ test('giá dưới POC: vùng tích lũy thành kháng cự — đám đông k�
   assert.ok(vp.poc > 25, `poc ${vp.poc} phải nghiêng vùng tích lũy 30`);
   assert.ok(vp.priceVsPocPct <= -3);
   assert.ok(vp.note.includes('kháng cự'), vp.note);
-  assert.ok(vp.note.includes('kẹt hàng'), vp.note);
+  assert.ok(vp.note.includes('mắc kẹt'), vp.note);
 });
 
 test('giá quanh POC: vùng giá trị hợp lý', () => {

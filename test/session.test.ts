@@ -90,5 +90,6 @@ test('đủ cấu trúc: các cờ boolean + note + giờ VN định dạng HH:M
   assert.ok(typeof body.isMatchingHours === 'boolean');
   assert.ok(typeof body.isContinuous === 'boolean');
   assert.match(body.vnTime, /^\d{2}:\d{2}$/);
-  assert.ok(typeof body.note === 'string' && body.note.length > 10);
+  // Phiên khớp liên tục đúng giờ thì note = null (không có gì đặc biệt cần cảnh báo); ngoài khung đó note phải có nội dung
+  assert.ok(body.note === null || (typeof body.note === 'string' && body.note.length > 10));
 });

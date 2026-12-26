@@ -58,7 +58,7 @@ test('an toàn lệnh: xem trước → duyệt → --confirm; không gửi lạ
 
 test('bí mật: combined key một giá trị, không dán vào chat, không in ra, xử lý khi lộ', () => {
   assert.match(text, /combined key/);
-  assert.match(text, /Đừng bảo user dán combined key/);
+  assert.match(text, /Không được bảo người dùng dán combined key/);
   assert.match(text, /STOCK_OPENAPI_GW_CREDENTIAL/);
   assert.match(text, /lịch sử hội thoại/, 'lộ key vào chat thì nằm trong lịch sử');
 });
@@ -99,9 +99,9 @@ test('guide + client mô tả lệnh STOP có điều kiện (stopPrice/conditio
 
 test('luật số lượng và kiểu lệnh: hỏi trước khi xem trước, không đoán', () => {
   assert.match(rules, /không nói số lượng thì bắt buộc hỏi/);
-  assert.match(rules, /không nói kiểu lệnh[\s\S]{0,100}bắt buộc hỏi/);
-  assert.match(rules, /Đừng đoán số lượng/);
-  assert.match(rules, /đừng mặc định thị giá/i);
+  assert.match(rules, /không nêu loại lệnh[\s\S]{0,100}bắt buộc hỏi/);
+  assert.match(rules, /Không được đoán số lượng/);
+  assert.match(rules, /không được mặc định thị giá/i);
 });
 
 // ── Guide khớp thực tế: schema analyze không trôi ────

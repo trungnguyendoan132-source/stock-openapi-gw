@@ -63,3 +63,17 @@ test('package.json đã đổi tên sản phẩm VN', () => {
   assert.equal(pkg.name, 'stock-openapi-gw');
   assert.ok(!KOREAN.test(pkg.description), 'description còn tiếng Hàn');
 });
+
+test('chuẩn văn phong tồn tại, được README tham chiếu', () => {
+  assert.ok(existsSync('docs/style-guide.md'), 'docs/style-guide.md tồn tại');
+  assert.ok(readme.includes('docs/style-guide.md'), 'README dẫn tới chuẩn văn phong');
+  assert.match(readFileSync('docs/style-guide.md', 'utf8'), /thuật ngữ|văn phong/i);
+});
+
+test('văn phong công khai chuẩn: README/deploy không còn khẩu ngữ thân mật hay tiếng lóng', () => {
+  for (const [name, text] of [['README', readme], ['deploy', deploy]] as const) {
+    for (const bad of ['Đừng ', 'đừng ', 'cha nội', 'lởm', 'bịa', 'kèo ']) {
+      assert.ok(!text.includes(bad), `${name} không dùng "${bad}"`);
+    }
+  }
+});

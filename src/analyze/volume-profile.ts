@@ -2,7 +2,7 @@
  * Volume profile — hỗ trợ/kháng cự theo phân phối khối lượng, chuyên biệt cách nhìn "vùng tích lũy"
  * của trader Việt. Pivot S/R truyền thống chỉ nhìn GIÁ quay đầu ở đâu; volume profile nhìn
  * TIỀN đã đổ vào vùng giá nào — vùng tích lũy khối lượng lớn là hỗ trợ/kháng cự "cứng" vì
- * đám đông đang kẹt/lãi ở đó và sẽ hành xử quanh vùng đó.
+ * lượng cổ phiếu mắc kẹt hoặc đang có lãi ở đó và sẽ hành xử quanh vùng đó.
  *
  * Xấp xỉ chuẩn ngành: chia dải giá của chuỗi thành các khoảng (bucket), phân bổ khối lượng
  * mỗi nến đều trên dải low-high của nến đó. Đây là xấp xỉ — không có dữ liệu khớp từng giá
@@ -18,7 +18,7 @@ export interface VolumeProfileNode {
 }
 
 export interface VolumeProfile {
-  /** Point of control — mức giá tích lũy khối lượng lớn nhất (trung tâm vùng), "giá trị hợp lý" của đám đông */
+  /** Point of control — mức giá tích lũy khối lượng lớn nhất (trung tâm vùng), "giá trị cân bằng" của thị trường */
   poc: number;
   /** Giá hiện tại so với POC, % — dương: đang giao dịch trên vùng tích lũy chính (POC thành hỗ trợ); âm: dưới (POC thành kháng cự) */
   priceVsPocPct: number;
@@ -77,7 +77,7 @@ export function volumeProfile(
   const side = priceVsPocPct >= 3
     ? `giá đang trên POC ${priceVsPocPct}% — vùng tích lũy chính quanh ${poc} đóng vai trò hỗ trợ`
     : priceVsPocPct <= -3
-      ? `giá đang dưới POC ${Math.abs(priceVsPocPct)}% — vùng tích lũy chính quanh ${poc} thành kháng cự (đám đông kẹt hàng chờ về bờ)`
+      ? `giá đang dưới POC ${Math.abs(priceVsPocPct)}% — vùng tích lũy chính quanh ${poc} thành kháng cự (lượng cổ phiếu mắc kẹt ở vùng giá cao chờ hòa vốn)`
       : `giá đang quanh POC (${priceVsPocPct}%) — vùng giá trị hợp lý, ích kỳ vọng biên lớn cho đến khi thoát khỏi vùng tích lũy`;
   const note = `POC ${poc} chiếm ${round2(top.sharePct)}% khối lượng ${usable.length} phiên — ${side}`;
 

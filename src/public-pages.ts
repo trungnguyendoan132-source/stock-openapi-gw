@@ -145,7 +145,7 @@ export function sentPage(): string {
 <h1>Đã gửi email</h1>
 <p class="lead">Mở link trong email.</p>
 <p class="note">Không thấy email thì kiểm tra hòm thư rác. Cùng một địa chỉ chỉ gửi một lần mỗi 10 phút, tối đa ba lần một ngày.</p>
-<p class="note">Đừng đưa link trong email cho người khác hay AI agent — hãy tự mở.</p>
+<p class="note">Không được đưa link trong email cho người khác hay AI agent — hãy tự mở.</p>
 </main>`,
     PUBLIC_CSS,
   );
@@ -213,7 +213,7 @@ ${consentMatches(user.consent, broker) ? CONSENT_ON_FILE : consentFields(broker.
 ${texts.storage()}
 <button>Tạo combined key</button>
 </form>
-<p class="note">Đừng đưa link này cho AI agent — hãy tự mở. Có thể mở lại link cho tới khi tạo xong combined key.</p>
+<p class="note">Không được đưa link này cho AI agent — hãy tự mở. Có thể mở lại link cho tới khi tạo xong combined key.</p>
 
 ${texts.steps('key', user.mode, serverIp)}
 </main>`,

@@ -1,6 +1,6 @@
 /**
  * Quét compact nhiều mã một lần — use case "quét giúp 20 mã thép" của agent:
- * gọi /analyze/stocks/:code từng mã vừa chậm vừa phình token (mỗi mã một payload đầy đủ).
+ * gọi /analyze/stocks/:code từng mã vừa chậm vừa tốn token (mỗi mã một payload đầy đủ).
  * Scan chỉ giữ các con số quyết định, xếp theo score — đủ để chọn 1-2 mã đáng phân tích sâu.
  *
  * Chủ động bỏ các lớp nặng (nến phút, sổ giá, khối ngoại): 30 mã × mỗi nguồn là thêm
